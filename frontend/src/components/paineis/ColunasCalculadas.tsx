@@ -28,7 +28,7 @@ export interface InfoCalculada {
 }
 
 const AGREGADAS = /\b(SOMA|MEDIA|MÉDIA|MINIMO|MÍNIMO|MAXIMO|MÁXIMO|CONTAR|CONTAR_DISTINTOS)\s*\(/i;
-export const MAX_CALCULADAS = 10;
+export const MAX_CALCULADAS = 20;
 
 /** Resultado da conferência no servidor, guardado para não repetir o pedido */
 const memoria = new Map<string, InfoCalculada & { formula?: string }>();
@@ -126,17 +126,34 @@ export function EditorCalculadas({
   colunas,
   info,
   onChange,
+  usos,
+  alcance,
 }: {
   calculadas: Calculada[];
   colunas: ColunaBase[];
   info: Record<string, InfoCalculada>;
   /** removida: nome da coluna que saiu (para limpar o que a usava) */
   onChange: (lista: Calculada[], removida?: string) => void;
+  /** Outros visuais (do mesmo painel e origem) que usam a coluna */
+  usos?: (nome: string) => string[];
+  /** Texto sobre onde a lista vale, ex.: "todos os visuais desta consulta neste painel" */
+  alcance?: string;
 }) {
   const [editando, setEditando] = useState<{ indice: number | null; rotulo: string; formula: string } | null>(null);
   const [conferencia, setConferencia] = useState<(InfoCalculada & { formula?: string }) | null>(null);
   const [conferindo, setConferindo] = useState(false);
   const [erroForm, setErroForm] = useState<string | null>(null);
+  const [erroLista, setErroLista] = useState<string | null>(null);
+
+  const excluir = (i: number) => {
+    const c = calculadas[i];
+    const formulas = calculadas.filter((x) => x.nome !== c.nome && x.formula.includes(`[${c.nome}]`)).map((x) => `"${x.rotulo}"`);
+    if (formulas.length) return setErroLista(`"${c.rotulo}" é usada na fórmula de ${formulas.join(', ')}. Ajuste a fórmula antes de excluir.`);
+    const fora = usos?.(c.nome) ?? [];
+    if (fora.length) return setErroLista(`"${c.rotulo}" é usada em outro${fora.length > 1 ? 's visuais' : ' visual'}: ${fora.map((t) => `"${t}"`).join(', ')}. Tire de lá antes de excluir.`);
+    setErroLista(null);
+    onChange(calculadas.filter((_, k) => k !== i), c.nome);
+  };
   const caixa = useRef<HTMLTextAreaElement>(null);
 
   // Colunas que a fórmula em edição pode usar: as da origem e as calculadas por linha anteriores a ela
@@ -218,7 +235,9 @@ export function EditorCalculadas({
       <p className="form-text mt-0 mb-2">
         Crie valores com fórmulas, sem mudar a consulta. Com SOMA, CONTAR e afins, o valor é calculado para cada barra, fatia ou período do visual, depois
         dos filtros: por exemplo, o percentual de um processo sobre o total do mês.
+        {alcance && <> As colunas criadas aqui valem para {alcance}.</>}
       </p>
+      {erroLista && <div className="text-danger small mb-2" role="alert">{erroLista}</div>}
       {calculadas.length > 0 && (
         <ul className="calculadas-lista">
           {calculadas.map((c, i) => {
@@ -238,7 +257,7 @@ export function EditorCalculadas({
                       variant="ghost"
                       aria-label={`Excluir ${c.rotulo}`}
                       disabled={!!editando}
-                      onClick={() => onChange(calculadas.filter((_, k) => k !== i), c.nome)}
+                      onClick={() => excluir(i)}
                     >
                       <CIcon icon={cilTrash} />
                     </CButton>

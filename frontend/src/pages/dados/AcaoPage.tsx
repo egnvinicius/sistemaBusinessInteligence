@@ -41,6 +41,28 @@ const VAZIA = {
   ativo: true,
 };
 
+type FormAcao = typeof VAZIA;
+
+/** Nome válido no PostgreSQL: minúsculo, sem acento, só letras, números e _ */
+export function identificador(texto: string) {
+  const s = texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return (/^[0-9]/.test(s) ? `_${s}` : s).slice(0, 63);
+}
+
+/** Tabela sugerida: banco da conexão de origem como schema e o nome da ação como tabela */
+const tabelaSugerida = (f: FormAcao, conexoes: Conexao[]) => {
+  const banco = identificador(conexoes.find((c) => c.id === f.conexaoId)?.banco ?? '');
+  const nome = identificador(f.nome);
+  return banco && nome ? `${banco}.${nome}` : '';
+};
+const limpezaSugerida = (tabela: string) => (tabela.trim() ? `DELETE FROM ${tabela.trim()}` : '');
+
 export function AcaoPage() {
   const { id } = useParams();
   const nova = id === 'nova';
@@ -57,7 +79,25 @@ export function AcaoPage() {
   const [validacao, setValidacao] = useState<ValidacaoAcao | null>(null);
   const [criandoTabela, setCriandoTabela] = useState(false);
   const [excluindo, setExcluindo] = useState(false);
-  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
+  /**
+   * Na ação nova, a tabela de destino acompanha o banco e o nome da ação, e o comando de limpeza acompanha a tabela,
+   * enquanto o campo estiver vazio ou com a sugestão anterior. Escreveu outra coisa, a sugestão para de mexer nele.
+   */
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) =>
+    setF((x) => {
+      const y = { ...x, [k]: v };
+      if (!nova) return y;
+      if (k === 'nome' || k === 'conexaoId') {
+        const antes = tabelaSugerida(x, conexoes);
+        if (!x.tabelaDestino.trim() || x.tabelaDestino.trim() === antes) y.tabelaDestino = tabelaSugerida(y, conexoes);
+      }
+      if (y.tabelaDestino !== x.tabelaDestino) {
+        const antes = limpezaSugerida(x.tabelaDestino);
+        if (!x.comandoLimpeza.trim() || x.comandoLimpeza.trim() === antes) y.comandoLimpeza = limpezaSugerida(y.tabelaDestino);
+      }
+      return y;
+    });
+  const tabelaEhSugestao = nova && !!f.tabelaDestino && f.tabelaDestino === tabelaSugerida(f, conexoes);
 
   useEffect(() => {
     (async () => {
@@ -230,7 +270,7 @@ export function AcaoPage() {
             <CCol md={3}>
               <CFormLabel htmlFor="a-tabela">Tabela de destino</CFormLabel>
               <CFormInput id="a-tabela" value={f.tabelaDestino} maxLength={130} placeholder="ghlogistico.etl_v_faturamento" spellCheck={false} onChange={(e) => set('tabelaDestino', e.target.value)} />
-              <CFormText>No banco bi_dados. Use schema.tabela.</CFormText>
+              <CFormText>{tabelaEhSugestao ? 'Sugerida pelo banco da conexão e pelo nome da ação. Pode mudar.' : 'No banco bi_dados. Use schema.tabela.'}</CFormText>
             </CCol>
             <CCol md={2}>
               <CFormLabel htmlFor="a-tempo">Tempo máximo</CFormLabel>
@@ -282,6 +322,11 @@ export function AcaoPage() {
           />
         </CCardBody>
         <div className="card-footer small text-body-secondary">
+          {nova && f.comandoLimpeza.trim() && f.comandoLimpeza.trim() === limpezaSugerida(f.tabelaDestino) && (
+            <>
+              Sugerido: apaga tudo da tabela antes de cada carga. Para apagar só um período, acrescente um <code>WHERE</code>.{' '}
+            </>
+          )}
           Exemplo: <code>DELETE FROM {f.tabelaDestino || 'schema.tabela'} WHERE anomes_referente BETWEEN @ANOMES_INI AND @ANOMES_FIM</code>. Em branco, cada
           carga substitui todo o conteúdo da tabela.
         </div>

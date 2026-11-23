@@ -40,8 +40,9 @@ import { useAvisos } from '../../contexts/AvisosContext';
 import { BarraFiltros, type ValoresFiltros } from '../../components/paineis/BarraFiltros';
 import { EditorFiltrosVisual } from '../../components/paineis/EditorFiltrosVisual';
 import { IncluirExistente, type ObjetoExistente } from '../../components/paineis/IncluirExistente';
+import { aplicarComCalculadas, unificarCalculadas } from '../../lib/calculadasCompartilhadas';
 import { ALTURA_LINHA, ESPACO, GradeVisuais } from '../../components/paineis/GradeVisuais';
-import { Visual, type DadosVisual } from '../../components/paineis/Visual';
+import { Visual, semConsulta, type DadosVisual } from '../../components/paineis/Visual';
 import { configPadrao, EditorVisual, novaChave, TIPOS, type ConsultaResumo, type VisualMontagem } from '../admin/MontarPainelPage';
 import { EditorFiltrosTopo } from './EditorFiltrosTopo';
 import { ModalLigacao } from './ModalLigacao';
@@ -186,7 +187,7 @@ export function AnalisePage() {
           setCubosIds(cubos);
           setFiltrosTopo(a.filtrosTopo ?? []);
           setLigacoes({ ...LIGACOES_VAZIAS, ...(a.ligacoes ?? {}) });
-          setVisuais(a.visuais.map((v: any) => ({ ...v, chave: novaChave(), consultaId: v.cuboId ?? cubos[0] })));
+          setVisuais(unificarCalculadas(a.visuais.map((v: any) => ({ ...v, chave: novaChave(), consultaId: v.cuboId ?? cubos[0] }))));
           setValores(a.filtros ?? {});
           setPainel(a.painel ?? null);
         }
@@ -259,7 +260,7 @@ export function AnalisePage() {
   }, [modelo, assinatura]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const alterar = (fn: (v: VisualMontagem[]) => VisualMontagem[]) => {
-    setVisuais(fn);
+    setVisuais((a) => unificarCalculadas(fn(a)));
     setAlterado(true);
   };
   const mudarModelo = <T,>(set: (fn: (x: T) => T) => void, fn: (x: T) => T) => {
@@ -446,7 +447,7 @@ export function AnalisePage() {
   }, []);
 
   const layout: Layout[] = useMemo(
-    () => visuais.map((v) => ({ i: v.chave, ...v.layout, minW: v.tipo === 'kpi' ? 2 : v.tipo === 'imagem' ? 1 : 3, minH: v.tipo === 'imagem' ? 1 : 2 })),
+    () => visuais.map((v) => ({ i: v.chave, ...v.layout, minW: v.tipo === 'kpi' ? 2 : semConsulta(v.tipo) ? 1 : 3, minH: semConsulta(v.tipo) ? 1 : 2 })),
     [visuais],
   );
 
@@ -809,7 +810,7 @@ export function AnalisePage() {
                         <button type="button" title="Configurar" aria-label={`Configurar ${v.titulo}`} onClick={() => setEditando(v)}>
                           <CIcon icon={cilPencil} />
                         </button>
-                        {v.tipo !== 'imagem' && <button
+                        {!semConsulta(v.tipo) && <button
                           type="button"
                           title="Filtros só deste visual"
                           aria-label={`Filtros de ${v.titulo}`}
@@ -819,6 +820,14 @@ export function AnalisePage() {
                           <CIcon icon={cilFilter} />
                           {v.config.filtrosVisual?.length > 0 && <span className="montador-contagem">{v.config.filtrosVisual.length}</span>}
                         </button>}
+                        <button
+                          type="button"
+                          title="Duplicar"
+                          aria-label={`Duplicar ${v.titulo}`}
+                          onClick={() => alterar((a) => [...a, { ...v, chave: novaChave(), titulo: `${v.titulo} (cópia)`.slice(0, 120), config: structuredClone(v.config), layout: { ...v.layout, x: 0, y: fundo } }])}
+                        >
+                          <CIcon icon={cilCopy} />
+                        </button>
                         <button type="button" title="Remover" aria-label={`Remover ${v.titulo}`} onClick={() => alterar((a) => a.filter((x) => x.chave !== v.chave))}>
                           <CIcon icon={cilTrash} />
                         </button>
@@ -854,9 +863,11 @@ export function AnalisePage() {
           rotuloOrigem="Cubo"
           novo={!visuais.some((v) => v.chave === editando.chave)}
           buscarPrevia={buscarPrevia}
+          outros={visuais}
+          alcance="análise"
           onFechar={() => setEditando(null)}
           onAplicar={(v) => {
-            alterar((a) => (a.some((x) => x.chave === v.chave) ? a.map((x) => (x.chave === v.chave ? v : x)) : [...a, v]));
+            alterar((a) => aplicarComCalculadas(a, v));
             setEditando(null);
           }}
         />
@@ -870,24 +881,24 @@ export function AnalisePage() {
             return r.data.map((o: any) => ({
               ...o,
               origem: String(o.analiseId) === id ? `${o.analiseNome} (esta análise)` : o.analiseNome,
-              detalhe: o.tipo === 'imagem' ? 'Imagem' : o.cuboNome,
+              detalhe: o.tipo === 'imagem' ? 'Imagem' : o.tipo === 'texto' ? 'Texto' : o.cuboNome,
             }));
           }}
           previa={async (o) => {
             // Calcula no cubo de origem, sem os filtros do topo desta análise
-            const cuboId = o.tipo === 'imagem' ? cubos[0].id : o.cuboId;
+            const cuboId = semConsulta(o.tipo) ? cubos[0].id : o.cuboId;
             const r = await api.post('/analises/dados', { cubos: [cuboId], visuais: [{ cuboId, tipo: o.tipo, titulo: o.titulo, config: o.config, layout: { x: 0, y: 0, w: 6, h: 4 } }] });
             return { dados: r.data.visuais[0]?.dados, erro: r.data.visuais[0]?.erro };
           }}
           extra={(o) =>
-            o.tipo !== 'imagem' && !cubosIds.includes(o.cuboId) ? (
+            !semConsulta(o.tipo) && !cubosIds.includes(o.cuboId) ? (
               <div className="form-text mt-2">O cubo "{o.cuboNome}" entra também nesta análise. Confira as ligações e os filtros do topo depois de incluir.</div>
             ) : null
           }
           onFechar={() => setIncluindo(false)}
           onIncluir={(o, titulo) => {
             const t = TIPOS.find((x) => x.tipo === o.tipo)!;
-            const cuboId = o.tipo === 'imagem' ? (cubosIds.includes(o.cuboId) ? o.cuboId : cubos[0].id) : o.cuboId;
+            const cuboId = semConsulta(o.tipo) ? (cubosIds.includes(o.cuboId) ? o.cuboId : cubos[0].id) : o.cuboId;
             if (!cubosIds.includes(cuboId)) mudarModelo(setCubosIds, (l) => (l.includes(cuboId) ? l : [...l, cuboId]));
             const tamanho = o.layout ? { w: Math.min(12, o.layout.w), h: o.layout.h } : t.tamanho;
             alterar((a) => [...a, { chave: novaChave(), tipo: o.tipo, titulo, consultaId: cuboId, config: structuredClone(o.config), layout: { x: 0, y: fundo, ...tamanho } }]);

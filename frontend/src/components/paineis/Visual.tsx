@@ -1,4 +1,5 @@
 import { Component, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Chart, type ChartConfiguration } from 'chart.js';
 import CIcon from '@coreui/icons-react';
 import { cilArrowBottom, cilArrowTop, cilChartLine, cilFilter, cilList } from '@coreui/icons';
@@ -10,7 +11,10 @@ import { formatar, formatarCurto, paletaDoTema, rotuloCategoria, rotuloColuna, t
 
 /* ---------- Tipos compartilhados ---------- */
 
-export type TipoVisual = 'kpi' | 'barra' | 'linha' | 'pizza' | 'tabela' | 'imagem';
+export type TipoVisual = 'kpi' | 'barra' | 'linha' | 'pizza' | 'tabela' | 'imagem' | 'texto';
+
+/** Imagem e texto não consultam dados */
+export const semConsulta = (tipo: TipoVisual) => tipo === 'imagem' || tipo === 'texto';
 
 export interface DadosKpi {
   valor: number | null;
@@ -84,6 +88,8 @@ export function dadosDoTipo(tipo: TipoVisual, d: unknown): boolean {
       return Array.isArray(x.colunas) && Array.isArray(x.linhas);
     case 'imagem':
       return x.imagem === true;
+    case 'texto':
+      return x.texto === true;
   }
 }
 
@@ -114,6 +120,78 @@ class ProtecaoVisual extends Component<{ chave: string; titulo: string; children
   }
 }
 
+/**
+ * Botão "i" com a observação do visual (como o valor é obtido, o que significa…).
+ * Abre ao passar o mouse ou ao focar, e fica aberta com clique/toque até clicar fora ou Esc.
+ * O balão vai para o fim da página para não ser cortado pelo card do visual.
+ */
+function ObservacaoVisual({ texto, titulo, canto = false }: { texto: string; titulo: string; canto?: boolean }) {
+  const botao = useRef<HTMLButtonElement>(null);
+  const [hover, setHover] = useState(false);
+  const [fixo, setFixo] = useState(false);
+  const [pos, setPos] = useState<CSSProperties>({});
+  const id = useMemo(() => `obs-${Math.random().toString(36).slice(2, 9)}`, []);
+  const aberto = hover || fixo;
+
+  useEffect(() => {
+    if (!aberto || !botao.current) return;
+    const r = botao.current.getBoundingClientRect();
+    const largura = Math.min(340, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(r.right - largura, window.innerWidth - largura - 12));
+    const abaixo = window.innerHeight - r.bottom > 180 || r.top < 200;
+    setPos({ position: 'fixed', left, width: largura, ...(abaixo ? { top: r.bottom + 6 } : { bottom: window.innerHeight - r.top + 6 }) });
+  }, [aberto]);
+
+  useEffect(() => {
+    if (!fixo) return;
+    const fora = (e: MouseEvent) => {
+      if (!botao.current?.contains(e.target as Node) && !(e.target as HTMLElement)?.closest?.(`#${id}`)) setFixo(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setFixo(false);
+    const rolar = () => setFixo(false);
+    document.addEventListener('mousedown', fora);
+    document.addEventListener('keydown', esc);
+    window.addEventListener('scroll', rolar, true);
+    return () => {
+      document.removeEventListener('mousedown', fora);
+      document.removeEventListener('keydown', esc);
+      window.removeEventListener('scroll', rolar, true);
+    };
+  }, [fixo, id]);
+
+  return (
+    <>
+      <button
+        ref={botao}
+        type="button"
+        className={`visual-info${canto ? ' no-canto' : ''}${aberto ? ' ativo' : ''}`}
+        aria-label={`Observação sobre ${titulo}`}
+        aria-expanded={aberto}
+        aria-controls={aberto ? id : undefined}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        onFocus={() => setHover(true)}
+        onBlur={() => setHover(false)}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          setFixo((x) => !x);
+        }}
+      >
+        <span aria-hidden="true">i</span>
+      </button>
+      {aberto &&
+        createPortal(
+          <div id={id} role="note" className="visual-observacao" style={pos} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+            <strong>Observações do objeto</strong>
+            <p>{texto}</p>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
 /** Endereço público de uma imagem da biblioteca, pela chave. */
 export const urlImagem = (chave: string) => `/api/imagens/arquivo/${chave}`;
 
@@ -133,8 +211,10 @@ function VisualImagem({ titulo, config }: { titulo: string; config: Record<strin
           >
             {titulo}
           </h2>
+          {config.observacao && <ObservacaoVisual texto={config.observacao} titulo={titulo} />}
         </header>
       )}
+      {!config.mostrarTitulo && config.observacao && <ObservacaoVisual texto={config.observacao} titulo={titulo} canto />}
       <div className={`visual-imagem alinhar-${config.alinhamento ?? 'centro'} ajuste-${config.ajuste ?? 'conter'}`}>
         {!chave ? (
           <div className="visual-estado">Escolha a imagem.</div>
@@ -148,8 +228,37 @@ function VisualImagem({ titulo, config }: { titulo: string; config: Record<strin
   );
 }
 
+/** Trechos entre ** viram negrito; o resto fica como foi escrito (quebras de linha valem) */
+function comNegrito(texto: string): ReactNode[] {
+  return texto.split(/(\*\*[^*\n]+\*\*)/g).map((p, i) => (/^\*\*[^*\n]+\*\*$/.test(p) ? <strong key={i}>{p.slice(2, -2)}</strong> : p));
+}
+
+/** Visual "Texto": título de seção, legenda ou uma informação escrita no painel. */
+function VisualTexto({ titulo, config }: { titulo: string; config: Record<string, any> }) {
+  const { tema } = useTema();
+  const estilo: string = config.estilo ?? 'paragrafo';
+  const cor = tema === 'escuro' ? (config.corEscuro ?? null) : (config.cor ?? null);
+  const Tag = estilo === 'titulo' ? 'h2' : estilo === 'subtitulo' ? 'h3' : 'p';
+  const texto = String(config.texto ?? '');
+  return (
+    <section
+      className={`visual visual--texto fundo-${config.fundo ?? 'transparente'} vertical-${config.vertical ?? 'centro'}`}
+      aria-label={estilo === 'titulo' || estilo === 'subtitulo' ? undefined : titulo}
+    >
+      <Tag
+        className={`visual-texto estilo-${estilo} alinhar-${config.alinhamento ?? 'esquerda'}`}
+        style={{ ...(cor ? { color: cor } : {}), ...(config.tamanho ? { fontSize: `${config.tamanho}px` } : {}) }}
+      >
+        {texto ? comNegrito(texto) : <span className="text-body-secondary">Escreva o texto.</span>}
+      </Tag>
+      {config.observacao && <ObservacaoVisual texto={config.observacao} titulo={titulo} canto />}
+    </section>
+  );
+}
+
 function VisualInterno(props: Props) {
   if (props.tipo === 'imagem') return <VisualImagem titulo={props.titulo} config={props.config} />;
+  if (props.tipo === 'texto') return <VisualTexto titulo={props.titulo} config={props.config} />;
   return <VisualDados {...props} />;
 }
 
@@ -178,6 +287,7 @@ function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carreg
         >
           {titulo}
         </h2>
+        {config.observacao && <ObservacaoVisual texto={config.observacao} titulo={titulo} />}
         {config.filtrosVisual?.length > 0 && (
           <span className="visual-filtrado" title={`Filtrado: ${descreverFiltros(config.filtrosVisual, config.rotulos)}`}>
             <CIcon icon={cilFilter} size="sm" />

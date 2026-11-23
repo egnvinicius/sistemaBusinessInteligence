@@ -286,8 +286,8 @@ export async function rotasAnalises(app: FastifyInstance) {
         paineis,
       );
       await registrar(true, { tokens: r.tokens, modelo: r.modelo });
-      // A IA não monta imagens: as que já estavam continuam na análise
-      const imagens = atuais.visuais!.filter((v) => v.tipo === 'imagem' && !r.visuais.some((x) => x.titulo === v.titulo));
+      // A IA não monta imagens nem textos: os que já estavam continuam na análise
+      const imagens = atuais.visuais!.filter((v) => (v.tipo === 'imagem' || v.tipo === 'texto') && !r.visuais.some((x) => x.titulo === v.titulo));
       return {
         visuais: [...imagens, ...r.visuais].map(({ consultaId: _c, ...v }) => v),
         filtrosTopo: r.filtros,
@@ -312,7 +312,7 @@ export async function rotasAnalises(app: FastifyInstance) {
   app.get('/objetos', async (request, reply) => {
     const q = request.query as { busca?: string; tipo?: string; analiseId?: string };
     const busca = String(q.busca ?? '').trim().slice(0, 120);
-    const tipo = ['kpi', 'barra', 'linha', 'pizza', 'tabela', 'imagem'].includes(String(q.tipo)) ? String(q.tipo) : null;
+    const tipo = ['kpi', 'barra', 'linha', 'pizza', 'tabela', 'imagem', 'texto'].includes(String(q.tipo)) ? String(q.tipo) : null;
     const u = await usuarioAtivo(request.user.sub);
     if (!u) return reply.code(401).send({ erro: 'Usuário inativo.' });
     const cubos = new Map((await cubosVisiveis(request.user.sub, u.veTudo)).map((c) => [c.id, c]));
@@ -330,8 +330,8 @@ export async function rotasAnalises(app: FastifyInstance) {
       const v = r.visual ?? {};
       if (tipo && v.tipo !== tipo) continue;
       const cubo = cubos.get(v.cuboId);
-      if (v.tipo !== 'imagem' && !cubo) continue;
-      if (termo && ![v.titulo, r.analiseNome, cubo?.nome ?? ''].some((t) => normal(String(t ?? '')).includes(termo))) continue;
+      if (v.tipo !== 'imagem' && v.tipo !== 'texto' && !cubo) continue;
+      if (termo && ![v.titulo, r.analiseNome, cubo?.nome ?? '', v.tipo === 'texto' ? v.config?.texto : ''].some((t) => normal(String(t ?? '')).includes(termo))) continue;
       saida.push({
         id: `${r.analiseId}-${r.ordem}`,
         tipo: v.tipo,

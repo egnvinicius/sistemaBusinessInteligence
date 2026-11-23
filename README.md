@@ -185,17 +185,25 @@ Este pacote entrega as **Fases 0 a 5** do plano do projeto:
 - A imagem não consulta dados. Trocar o arquivo na biblioteca atualiza todos os visuais que usam a imagem.
 - O arquivo é servido por um endereço com chave aleatória, sem login, para aparecer em telas de torre de controle. Não coloque na biblioteca imagens com informação sigilosa.
 
+**Visual Texto:** em Novo visual, o tipo **Texto** serve para títulos de seção, legendas ou qualquer informação escrita no painel ou na análise. Não consulta dados.
+- Configurações: estilo (Título, Subtítulo, Parágrafo, Legenda), alinhamento, posição na altura, tamanho da letra (opcional), cor para o tema claro e para o escuro, e fundo (sem fundo, cartão ou destaque com faixa na cor do sistema).
+- As quebras de linha valem, e um trecho entre `**` fica em negrito.
+- O nome usado na lista e na busca do "Incluir existente" é a primeira linha do texto. A busca também procura no conteúdo do texto.
+- A IA não recebe nem cria textos, e os textos de uma análise continuam nela quando a IA refaz os visuais.
+
+**Observação do visual:** cada visual (indicador, gráfico, tabela e imagem) tem o campo **Observação**, até 2.000 caracteres, para explicar como o valor é obtido, o que o dado significa, a fonte etc. Quando preenchido, aparece um botão **i** ao lado do título (na imagem sem título, no canto inferior direito). O texto abre ao passar o mouse ou focar com o teclado, e fica aberto com um clique ou toque até clicar fora ou apertar Esc. As quebras de linha são mantidas. A observação vai junto ao incluir um visual existente. A IA não recebe nem altera as observações.
+
 **Incluir visual existente:** ao montar um painel ou uma análise, o botão **Incluir existente** (ao lado de Adicionar visual) busca visuais que já existem pelo título, pelo nome do painel ou análise de origem, ou pela consulta/cubo, sem diferenciar acentos, com filtro por tipo. Ao escolher um item, a prévia aparece ao lado; dá para trocar o título antes de incluir.
 - Entra uma **cópia**: ajustar a cópia não muda o original. Imagens continuam ligadas à biblioteca, então trocar o arquivo da logo atualiza todos os painéis que a usam.
 - Nos painéis, a busca mostra os visuais de todos os painéis montados (Gestor e Desenvolvedor). Se a consulta do visual usa filtros que o painel ainda não tem, há a opção de incluí-los junto.
 - Nas análises, a busca mostra os visuais das análises da própria pessoa, só de cubos que ela ainda pode usar. Se o cubo não estiver na análise, ele entra junto.
 - Um visual com `exec=` pode ser copiado por um Gestor, desde que a expressão venha sem mudança (ela já foi escrita por um Desenvolvedor). Criar ou alterar `exec=` continua só para Desenvolvedor.
 
-**Colunas calculadas:** no editor de visual (painéis e análises) há a seção **Colunas calculadas**, para criar valores com fórmulas sem mudar a consulta, a ação SQL ou criar tabela virtual. Vale só para aquele visual (até 10 por visual).
+**Colunas calculadas:** no editor de visual (painéis e análises) há a seção **Colunas calculadas**, para criar valores com fórmulas sem mudar a consulta, a ação SQL ou criar tabela virtual. Uma coluna criada em qualquer visual vale para todos os visuais do mesmo painel (ou análise) que usam a mesma consulta (ou cubo), inclusive nos filtros e destaques do visual, até 20 por consulta. Uma coluna usada em outro visual ou na fórmula de outra coluna não pode ser excluída até sair de lá. Ao abrir um painel antigo, se duas colunas tiverem o mesmo nome técnico e fórmulas diferentes, uma delas ganha outro nome, e os visuais continuam calculando como antes.
 - Escrita como no Excel em português: colunas entre colchetes `[quantidade]`, textos entre aspas `"Pneus"`, `;` entre os argumentos e vírgula decimal. Contas `+ - * /`, comparações `= <> > < >= <=` e `E`, `OU`, `NAO`. Maiúsculas e acentos não importam nas comparações de texto. Clicar numa coluna ou função insere na fórmula, e a fórmula é conferida enquanto se digita.
 - **Valor por grupo** (usa `SOMA`, `MEDIA`, `MINIMO`, `MAXIMO`, `CONTAR`, `CONTAR_DISTINTOS`, cada uma com condição opcional): calculado para cada barra, fatia, ponto ou indicador, depois dos filtros. Entra só como Valor. Exemplo, percentual do processo X no total do mês (com a categoria Mês e o formato Percentual): `SOMA([quantidade]; [processo] = "X") / SOMA([quantidade]) * 100`.
 - **Por linha** (sem agregação, com `SE`, `ARRED`, `ABS`, `ANO`, `MES`, `DIA`, `SENULO`): vira uma coluna nova em cada linha e pode ser categoria, coluna da tabela, filtro do visual, destaque ou valor somado. Exemplo: `SE([valor] > 1000; "Alto"; "Baixo")`.
-- Nos cubos de ação a fórmula vira SQL no próprio banco (os textos digitados vão como parâmetros, nunca como SQL); nos painéis de consulta o cálculo é feito na API. Divisão por zero dá vazio.
+- Nos cubos de ação a fórmula vira SQL no próprio banco (os textos digitados vão como parâmetros, nunca como SQL); nos painéis de consulta o cálculo é feito na API. Divisão por zero dá vazio. Como no SOMASE do Excel, `SOMA` com condição que nenhuma linha atende dá 0.
 
 **Página inicial e Configurações:** o Início mostra um resumo dos painéis e análises que a pessoa mais abriu nos últimos 60 dias (até 4), calculados com os filtros iniciais de cada um. Em **Configurações** (menu do usuário, no alto) cada pessoa escolhe:
 - **Números e variação:** o número de cada indicador e gráfico (total, último ponto da linha, maior categoria) com a variação desde o acesso anterior (o último dia em que viu o resumo);

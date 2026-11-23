@@ -6,7 +6,7 @@ import { registrarAuditoria } from '../lib/auditoria.js';
 import { lerId, validar } from '../lib/http.js';
 import { executarConsulta } from '../paineis/consultas.js';
 import { carregarFiltros, opcoesDoFiltro, valorPadrao, valoresParaParametros, type Filtro } from '../paineis/filtros.js';
-import { calcularVisual, conferirColunas, visualSchema, type Visual, DADOS_IMAGEM, calculadaSchema } from '../paineis/visuais.js';
+import { calcularVisual, conferirColunas, visualSchema, type Visual, dadosSemConsulta, semConsulta, calculadaSchema } from '../paineis/visuais.js';
 import { analisarFormula, escreverFormula, prepararCalculadas } from '../paineis/formulas.js';
 import { parametrosUsados } from '../lib/sqlParametros.js';
 import { parametrosDoFiltro } from '../paineis/filtros.js';
@@ -127,7 +127,7 @@ export async function calcular(
     visuais.map(async (v) => {
       try {
         // Imagem: não roda a consulta
-        if (v.tipo === 'imagem') return { id: v.id, dados: DADOS_IMAGEM };
+        if (semConsulta(v.tipo)) return { id: v.id, dados: dadosSemConsulta(v.tipo) };
         if (!porConsulta.has(v.consulta_id)) porConsulta.set(v.consulta_id, executarConsulta({ id: v.consulta_id, sql: v.sql }, valores));
         const r = await porConsulta.get(v.consulta_id)!;
         const exprs = expressoesDoConfig(v.config);
@@ -310,7 +310,7 @@ export async function rotasPaineis(app: FastifyInstance) {
   const formulaSchema = z.object({
     formula: z.string().max(1000),
     colunas: z.array(z.object({ nome: z.string().max(200), tipo: z.string().max(20), descricao: z.string().max(300).nullish() })).max(500),
-    anteriores: z.array(calculadaSchema).max(10).default([]),
+    anteriores: z.array(calculadaSchema).max(20).default([]),
   });
   app.post('/formula', { preHandler: autenticado, config: { rateLimit: { max: 240, timeWindow: '1 minute' } } }, async (request, reply) => {
     const d = validar(formulaSchema, request.body, reply);
@@ -331,7 +331,7 @@ export async function rotasPaineis(app: FastifyInstance) {
    */
   const objetosSchema = z.object({
     busca: z.string().trim().max(120).default(''),
-    tipo: z.enum(['kpi', 'barra', 'linha', 'pizza', 'tabela', 'imagem']).optional(),
+    tipo: z.enum(['kpi', 'barra', 'linha', 'pizza', 'tabela', 'imagem', 'texto']).optional(),
     painelId: z.coerce.number().int().positive().optional(),
   });
   app.get('/montagem/objetos', { preHandler: somenteAdmin }, async (request, reply) => {
@@ -348,7 +348,7 @@ export async function rotasPaineis(app: FastifyInstance) {
          LEFT JOIN menu_subgrupos s ON s.id = p.menu_subgrupo_id
          LEFT JOIN menu_grupos g ON g.id = s.menu_grupo_id
         WHERE ($1::text IS NULL OR v.tipo = $1)
-          AND (${semAcento('v.titulo')} LIKE $2 OR ${semAcento('p.nome')} LIKE $2 OR ${semAcento('c.nome')} LIKE $2)
+          AND (${semAcento('v.titulo')} LIKE $2 OR (v.tipo = 'texto' AND ${semAcento("v.config->>'texto'")} LIKE $2) OR ${semAcento('p.nome')} LIKE $2 OR ${semAcento('c.nome')} LIKE $2)
         ORDER BY (p.id = $3) DESC, LOWER(v.titulo), LOWER(p.nome), v.id
         LIMIT 60`,
       [d.tipo ?? null, termo, d.painelId ?? 0],
@@ -359,7 +359,7 @@ export async function rotasPaineis(app: FastifyInstance) {
       ? await query(`SELECT pf.painel_id, f.* FROM painel_filtros pf JOIN filtros f ON f.id = pf.filtro_id WHERE pf.painel_id = ANY($1::int[]) ORDER BY pf.ordem, f.id`, [paineisIds])
       : { rows: [] as any[] };
     return rows.map(({ sql, ...r }) => {
-      const usados = new Set(r.tipo === 'imagem' ? [] : parametrosUsados(sql, 'pg').map((x: string) => x.toLowerCase()));
+      const usados = new Set(semConsulta(r.tipo) ? [] : parametrosUsados(sql, 'pg').map((x: string) => x.toLowerCase()));
       const filtros = pf
         .filter((x) => x.painel_id === r.painelId && parametrosDoFiltro(x as Filtro).some((pp) => usados.has(pp.nome.toLowerCase())))
         .map((x) => ({ id: x.id, nome: x.nome }));

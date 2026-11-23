@@ -476,8 +476,9 @@ export function avaliarAgregada(no: No, linhas: Record<string, unknown>[]): numb
         const vals = doGrupo.map((l) => avaliarLinha(n.args[0], l)).filter((v) => v !== null && v !== undefined && v !== '');
         if (n.nome === 'CONTAR_DISTINTOS') return new Set(vals.map((v) => (ehNum(v) ? v : normal(String(v))))).size;
         const nums = vals.filter(ehNum);
-        if (!nums.length) return null;
+        // Como o SOMASE do Excel: nenhuma linha atende a condição = 0 (e o percentual fica 0%, não vazio)
         if (n.nome === 'SOMA') return nums.reduce((s, x) => s + x, 0);
+        if (!nums.length) return null;
         if (n.nome === 'MEDIA') return nums.reduce((s, x) => s + x, 0) / nums.length;
         if (n.nome === 'MINIMO') return Math.min(...nums);
         return Math.max(...nums);
@@ -555,6 +556,7 @@ export function formulaSql(no: No, col: (nome: string) => string, p: (v: unknown
           default: {
             const valor = a[1] ? `CASE WHEN COALESCE(${s(a[1])}, FALSE) THEN ${s(a[0])} END` : s(a[0]);
             const fn = { SOMA: 'SUM', MEDIA: 'AVG', MINIMO: 'MIN', MAXIMO: 'MAX', CONTAR_DISTINTOS: 'COUNT(DISTINCT' }[n.nome]!;
+            if (n.nome === 'SOMA') return `COALESCE(SUM(${valor}), 0)`;
             return n.nome === 'CONTAR_DISTINTOS' ? `COUNT(DISTINCT ${valor})` : `${fn}(${valor})`;
           }
         }

@@ -27,7 +27,9 @@ const titulo = {
   tituloTamanho: tamanho(10, 48),
   filtrosVisual: z.array(filtroVisualSchema).max(20).default([]),
   /** Colunas calculadas por fórmula (por linha ou agregadas), só deste visual */
-  calculadas: z.array(calculadaSchema).max(10).default([]),
+  calculadas: z.array(calculadaSchema).max(20).default([]),
+  /** Observação para quem lê o painel: como o valor é obtido, o que significa etc. */
+  observacao: z.string().trim().max(2000, 'A observação pode ter até 2.000 caracteres.').nullish().transform((x) => x || null),
 };
 /** Nome exibido e cor de cada série (barras e linhas): { coluna: valor } */
 const series = {
@@ -104,6 +106,20 @@ export const configPorTipo = {
     descricao: z.string().trim().max(200).nullable().default(null),
     ...titulo,
   }),
+  texto: z.object({
+    /** O texto exibido; quebras de linha valem e **assim** fica em negrito */
+    texto: z.string().trim().min(1, 'Escreva o texto.').max(5000, 'O texto pode ter até 5.000 caracteres.'),
+    estilo: z.enum(['titulo', 'subtitulo', 'paragrafo', 'legenda']).default('paragrafo'),
+    alinhamento: z.enum(['esquerda', 'centro', 'direita']).default('esquerda'),
+    vertical: z.enum(['topo', 'centro', 'base']).default('centro'),
+    /** Tamanho da letra em px; sem ele, vale o do estilo */
+    tamanho: tamanho(10, 96),
+    cor: corOpcional,
+    /** Cor no tema escuro; sem ela, a cor do tema */
+    corEscuro: corOpcional,
+    fundo: z.enum(['transparente', 'cartao', 'destaque']).default('transparente'),
+    ...titulo,
+  }),
 } as const;
 
 export type TipoVisual = keyof typeof configPorTipo;
@@ -117,7 +133,7 @@ export const layoutSchema = z.object({
 
 export const visualSchema = z
   .object({
-    tipo: z.enum(['kpi', 'barra', 'linha', 'pizza', 'tabela', 'imagem']),
+    tipo: z.enum(['kpi', 'barra', 'linha', 'pizza', 'tabela', 'imagem', 'texto']),
     titulo: z.string().trim().min(1, 'Dê um título ao visual.').max(120),
     consultaId: z.number({ message: 'Escolha a consulta do visual.' }).int().positive(),
     config: z.record(z.string(), z.unknown()).default({}),
@@ -127,7 +143,8 @@ export const visualSchema = z
     const r = configPorTipo[v.tipo].safeParse(v.config);
     if (!r.success) {
       const campo = String(r.error.issues[0].path[0] ?? '');
-      ctx.addIssue({ code: 'custom', message: `"${v.titulo}": configure ${NOMES_CAMPOS[campo] ?? campo}.` });
+      const motivo = campo === 'observacao' || campo === 'texto' ? r.error.issues[0].message : `configure ${NOMES_CAMPOS[campo] ?? campo}.`;
+      ctx.addIssue({ code: 'custom', message: `"${v.titulo}": ${motivo}` });
       return z.NEVER;
     }
     return { ...v, config: r.data as Record<string, unknown> };
@@ -145,7 +162,7 @@ export type Visual = z.infer<typeof visualSchema>;
 
 /** Confere se as colunas do visual existem na consulta e se os valores são numéricos. */
 export function conferirColunas(v: Visual, colunas: { nome: string; tipo: string }[]): string | null {
-  if (v.tipo === 'imagem') return null;
+  if (semConsulta(v.tipo)) return null;
   const c = v.config as any;
   let calc: CalculadaPronta[];
   try {
@@ -236,6 +253,11 @@ function agrupar(linhas: Record<string, unknown>[], categoria: string) {
 
 /** A imagem não depende de dados: devolve só a marca do tipo. */
 export const DADOS_IMAGEM = { imagem: true } as const;
+export const DADOS_TEXTO = { texto: true } as const;
+
+/** Imagem e texto não consultam dados */
+export const semConsulta = (tipo: string) => tipo === 'imagem' || tipo === 'texto';
+export const dadosSemConsulta = (tipo: string) => (tipo === 'texto' ? DADOS_TEXTO : DADOS_IMAGEM);
 
 /**
  * Aplica as colunas calculadas: as por linha viram campos de cada linha (e colunas
@@ -259,7 +281,7 @@ function comCalculadas(c: any, r: ResultadoConsulta) {
 }
 
 export function calcularVisual(v: Visual, rOriginal: ResultadoConsulta) {
-  if (v.tipo === 'imagem') return DADOS_IMAGEM;
+  if (semConsulta(v.tipo)) return dadosSemConsulta(v.tipo);
   const c = v.config as any;
   const { r, agregadas } = comCalculadas(c, rOriginal);
   /** Valor de uma medida num grupo: a fórmula agregada, ou a coluna com a agregação escolhida */

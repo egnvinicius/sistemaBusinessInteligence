@@ -4,7 +4,7 @@ import { filtrarPorConds, type Cond } from './condicoes.js';
 import { anosDaTabela, calcularVisualDaTabela, distintosDaTabela } from './cuboTabela.js';
 import { filtrosDoCubo, type CuboLinha } from './cubos.js';
 import { valorPadrao, valoresParaParametros, type Filtro } from './filtros.js';
-import { calcularVisual, conferirColunas, DADOS_IMAGEM, type Visual } from './visuais.js';
+import { calcularVisual, conferirColunas, dadosSemConsulta, semConsulta, type Visual } from './visuais.js';
 import { filtrosComOpcoes } from '../routes/paineis.js';
 
 /* =========================================================
@@ -301,7 +301,7 @@ export async function calcularAnalise(
   return Promise.all(
     visuais.map(async (v, i) => {
       try {
-        if (v.tipo === 'imagem') return { id: i, dados: DADOS_IMAGEM };
+        if (semConsulta(v.tipo)) return { id: i, dados: dadosSemConsulta(v.tipo) };
         const c = cubos.get(v.cuboId);
         if (!c) return { id: i, erro: 'O cubo deste visual não está disponível.' };
         const conds: Cond[] = [];

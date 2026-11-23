@@ -159,12 +159,12 @@ function resumoPaineis(paineis: PainelParaIa[]) {
   const linhas: string[] = [];
   for (const p of paineis.slice(0, MAX_PAINEIS)) {
     if (restantes <= 0) break;
-    const vs = p.visuais.slice(0, restantes);
+    const vs = p.visuais.filter((v) => v.tipo !== 'texto').slice(0, restantes);
     restantes -= vs.length;
     linhas.push(`Painel "${p.nome}"${p.descricao ? ` (${p.descricao})` : ''}:`);
     for (const v of vs) {
       // Só o que define o visual; aparência (cores, tamanhos, ícones) fica de fora para economizar
-      const { tituloCor, tituloTamanho, valorCor, valorTamanho, rotuloCor, rotuloTamanho, icone, iconeCor, iconeCorEscuro, iconeTamanho, cores, ...essencial } = v.config as any;
+      const { tituloCor, tituloTamanho, valorCor, valorTamanho, rotuloCor, rotuloTamanho, icone, iconeCor, iconeCorEscuro, iconeTamanho, cores, observacao, ...essencial } = v.config as any;
       linhas.push(`  - ${v.tipo} "${v.titulo}" ${JSON.stringify(essencial)}`);
     }
   }
@@ -198,8 +198,10 @@ function instrucoes(cubos: CuboParaIa[], ligacoes: string[], atuais: VisualAtual
       return `Cubo ${cubo.id}: ${cubo.nome}${cubo.descricao ? ` — ${cubo.descricao}` : ''}\n${cols}`;
     })
     .join('\n\n');
+  // Textos escritos nos painéis não vão para a IA (ficam na análise sozinhos)
+  atuais = atuais.filter((v) => v.tipo !== 'texto');
   const linhasAtuais = atuais.length
-    ? atuais.map((v, i) => `${i + 1}. [cubo ${v.cuboId}] ${v.tipo} "${v.titulo}" ${JSON.stringify(v.config)}`).join('\n')
+    ? atuais.map((v, i) => `${i + 1}. [cubo ${v.cuboId}] ${v.tipo} "${v.titulo}" ${JSON.stringify({ ...v.config, observacao: undefined })}`).join('\n')
     : '(nenhum ainda)';
   const linhasFiltros = filtros.length ? filtros.map((x) => `- "${x.nome}": cubo ${x.cuboId}, coluna ${x.coluna}, ${x.tipo}`).join('\n') : '(nenhum)';
   return `Você monta visualizações de BI numa ferramenta interna. Responda SEMPRE chamando a ferramenta montar_analise.
@@ -224,7 +226,7 @@ ${resumoPaineis(paineis)}
 Regras:
 - Devolva a lista COMPLETA de visuais: mantenha os atuais (mesmo título, cubo e configuração), a menos que o usuário peça para mudar ou remover, e acrescente os novos.
 - Cada visual usa as colunas de UM cubo: informe o id em "cubo". Um visual não junta colunas de dois cubos.
-- Visuais do tipo imagem (logos) não entram na sua resposta: a ferramenta os mantém sozinha. Não crie imagens.
+- Visuais do tipo imagem (logos) e texto não entram na sua resposta: a ferramenta os mantém sozinha. Não crie imagens nem textos.
 - Se o usuário citar um painel pronto, reaproveite a configuração dos visuais dele (mesmas colunas, agregações e filtros), aplicando só as mudanças pedidas.
 - Use só as colunas acima. Se o pedido precisar de um dado que não existe nos cubos, não invente: explique na mensagem o que falta.
 - "medida" e "medidas" devem ser colunas numéricas, exceto com agregação "contagem", que conta linhas de qualquer coluna.
@@ -390,6 +392,9 @@ export async function montarComIa(
     const antes = atuais.find((a) => a.titulo.trim().toLowerCase() === String(p?.titulo ?? '').trim().toLowerCase());
     const cubo = porId.get(Number(p?.cubo)) ?? (antes ? porId.get(antes.cuboId) : undefined) ?? cubos[0];
     const cfg = { ...(p?.config ?? {}) };
+    // A observação é escrita pelas pessoas: a IA não cria nem muda; a do visual de mesmo título fica
+    delete cfg.observacao;
+    if (antes?.config?.observacao) cfg.observacao = antes.config.observacao;
     if (Array.isArray(cfg.filtrosVisual)) {
       const qtd = cfg.filtrosVisual.length;
       cfg.filtrosVisual = cfg.filtrosVisual.filter((f: any) => !ehExpressao(f?.valor));

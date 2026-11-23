@@ -9,6 +9,7 @@ import {
   CCard,
   CCardBody,
   CFormCheck,
+  CFormTextarea,
   CFormInput,
   CFormLabel,
   CFormSelect,
@@ -22,11 +23,11 @@ import {
   CSpinner,
 } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
-import { cilBarChart, cilChartLine, cilChartPie, cilCopy, cilFilter, cilImage, cilMove, cilPencil, cilPlus, cilSpeedometer, cilTrash, cilViewColumn } from '@coreui/icons';
+import { cilBarChart, cilChartLine, cilChartPie, cilCopy, cilFilter, cilImage, cilMove, cilPencil, cilPlus, cilSpeedometer, cilText, cilTrash, cilViewColumn } from '@coreui/icons';
 import { SeletorImagem } from '../../components/paineis/SeletorImagem';
 import { api, mensagemDeErro } from '../../api/client';
 import { SeletorMultiplo } from '../../components/SeletorMultiplo';
-import { Visual, type DadosVisual, type TipoVisual } from '../../components/paineis/Visual';
+import { Visual, semConsulta, type DadosVisual, type TipoVisual } from '../../components/paineis/Visual';
 import { ALTURA_LINHA, ESPACO } from '../../components/paineis/GradeVisuais';
 import { EditorDestaques, SeletorCor } from '../../components/paineis/EditorDestaques';
 import { useTema } from '../../contexts/TemaContext';
@@ -35,6 +36,7 @@ import { ehDesenvolvedor } from '../../types';
 import { EditorFiltrosVisual } from '../../components/paineis/EditorFiltrosVisual';
 import { EditorCalculadas, semReferencias, useCalculadas } from '../../components/paineis/ColunasCalculadas';
 import { IncluirExistente, type ObjetoExistente } from '../../components/paineis/IncluirExistente';
+import { aplicarComCalculadas, calculadasDaOrigem, unificarCalculadas, usosDaCalculada } from '../../lib/calculadasCompartilhadas';
 import { ICONES_INDICADOR } from '../../lib/iconesPainel';
 import { useAvisos } from '../../contexts/AvisosContext';
 import { NOMES_AGREGACAO, NOMES_FORMATO, paletaDoTema } from '../../lib/graficos';
@@ -82,7 +84,12 @@ export const TIPOS: { tipo: TipoVisual; nome: string; icone: string[]; uso: stri
   { tipo: 'pizza', nome: 'Pizza', icone: cilChartPie, uso: 'Participação de cada parte no total', tamanho: { w: 4, h: 5 } },
   { tipo: 'tabela', nome: 'Tabela', icone: cilViewColumn, uso: 'Os dados linha a linha', tamanho: { w: 6, h: 5 } },
   { tipo: 'imagem', nome: 'Imagem/logo', icone: cilImage, uso: 'Um logo ou uma figura da biblioteca', tamanho: { w: 2, h: 2 } },
+  { tipo: 'texto', nome: 'Texto', icone: cilText, uso: 'Título, legenda ou uma informação escrita', tamanho: { w: 6, h: 1 } },
 ];
+
+/** Nome interno de um texto (para a lista e a busca): a primeira linha, sem marcações */
+export const tituloDoTexto = (texto: string) =>
+  (String(texto ?? '').split('\n').map((l) => l.replace(/\*\*/g, '').trim()).find(Boolean) ?? '').slice(0, 120);
 
 let contador = 0;
 export const novaChave = () => `n${Date.now()}${contador++}`;
@@ -121,7 +128,7 @@ export function MontarPainelPage() {
         setPainel({ id: m.data.id, nome: m.data.nome, analiseId: m.data.analiseId, analiseNome: m.data.analiseNome, analiseDono: m.data.analiseDono, analiseDoUsuario: m.data.analiseDoUsuario });
         setFundos({ fundoClaro: m.data.fundoClaro ?? null, fundoEscuro: m.data.fundoEscuro ?? null });
         setFiltrosIds(m.data.filtros.map((x: FiltroResumo) => x.id));
-        setVisuais(m.data.visuais.map((v: any) => ({ chave: String(v.id), tipo: v.tipo, titulo: v.titulo, consultaId: v.consultaId, config: v.config, layout: v.layout })));
+        setVisuais(unificarCalculadas(m.data.visuais.map((v: any) => ({ chave: String(v.id), tipo: v.tipo, titulo: v.titulo, consultaId: v.consultaId, config: v.config, layout: v.layout }))));
         setConsultas(c.data);
         setFiltros(f.data);
       })
@@ -151,7 +158,7 @@ export function MontarPainelPage() {
   }, [visuais, filtrosIds]);
 
   const alterar = (fn: (v: VisualMontagem[]) => VisualMontagem[]) => {
-    setVisuais(fn);
+    setVisuais((a) => unificarCalculadas(fn(a)));
     setAlterado(true);
   };
 
@@ -192,8 +199,8 @@ export function MontarPainelPage() {
       visuais.map((v) => ({
         i: v.chave,
         ...v.layout,
-        minW: v.tipo === 'kpi' || v.tipo === 'imagem' ? 1 : 3,
-        minH: v.tipo === 'kpi' || v.tipo === 'imagem' ? 1 : 3,
+        minW: v.tipo === 'kpi' || semConsulta(v.tipo) ? 1 : 3,
+        minH: v.tipo === 'kpi' || semConsulta(v.tipo) ? 1 : 3,
       })),
     [visuais],
   );
@@ -359,7 +366,7 @@ export function MontarPainelPage() {
                     <button type="button" title="Configurar" aria-label={`Configurar ${v.titulo}`} onClick={() => setEditando(v)}>
                       <CIcon icon={cilPencil} />
                     </button>
-                    {v.tipo !== 'imagem' && (
+                    {!semConsulta(v.tipo) && (
                       <button
                         type="button"
                         title="Filtros do visual"
@@ -410,7 +417,7 @@ export function MontarPainelPage() {
             return r.data.map((o: any) => ({
               ...o,
               origem: o.painelId === painel.id ? `${o.painelNome} (este painel)` : o.painelNome,
-              detalhe: o.tipo === 'imagem' ? o.local : [o.local, o.consultaNome].filter(Boolean).join(' · '),
+              detalhe: semConsulta(o.tipo) ? o.local : [o.local, o.consultaNome].filter(Boolean).join(' · '),
             }));
           }}
           previa={async (o) => {
@@ -471,9 +478,10 @@ export function MontarPainelPage() {
           consultas={consultas}
           filtrosIds={filtrosIds}
           novo={!visuais.some((v) => v.chave === editando.chave)}
+          outros={visuais}
           onFechar={() => setEditando(null)}
           onAplicar={(v) => {
-            alterar((a) => (a.some((x) => x.chave === v.chave) ? a.map((x) => (x.chave === v.chave ? v : x)) : [...a, v]));
+            alterar((a) => aplicarComCalculadas(a, v));
             setEditando(null);
           }}
         />
@@ -497,6 +505,8 @@ export function configPadrao(tipo: TipoVisual, c?: ConsultaResumo): Record<strin
       return { ...base, categoria: cat?.nome ?? '', medida: num[0]?.nome ?? '', rosca: true, limite: 6 };
     case 'imagem':
       return { imagem: null, imagemEscuro: null, ajuste: 'conter', alinhamento: 'centro', mostrarTitulo: false, descricao: null };
+    case 'texto':
+      return { texto: '', estilo: 'titulo', alinhamento: 'esquerda', vertical: 'centro', tamanho: null, cor: null, corEscuro: null, fundo: 'transparente' };
     default:
       return { colunas: [], rotulos: {}, destaques: [], formato: 'numero' };
   }
@@ -521,7 +531,13 @@ export function EditorVisual({
   onAplicar,
   buscarPrevia,
   rotuloOrigem = 'Consulta',
+  outros = [],
+  alcance = 'painel',
 }: {
+  /** Os demais visuais do painel/análise: as colunas calculadas valem para todos os da mesma origem */
+  outros?: VisualMontagem[];
+  /** "painel" ou "análise", para os textos */
+  alcance?: 'painel' | 'análise';
   painelId?: number;
   /** Nome do campo de origem dos dados ("Consulta" nos painéis, "Cubo" nas análises) */
   rotuloOrigem?: string;
@@ -534,7 +550,8 @@ export function EditorVisual({
   /** Prévia do visual; sem ela, usa a prévia do montador de painéis */
   buscarPrevia?: PreviaVisual;
 }) {
-  const [v, setV] = useState(inicial);
+  // Começa com as colunas calculadas já usadas pelos outros visuais da mesma origem
+  const [v, setV] = useState(() => unificarCalculadas([...outros.filter((o) => o.chave !== inicial.chave), inicial]).find((x) => x.chave === inicial.chave)!);
   const { tema: temaEditor } = useTema();
   const [previa, setPrevia] = useState<{ dados?: DadosVisual; erro?: string }>({});
   const [erro, setErro] = useState<string | null>(null);
@@ -551,6 +568,11 @@ export function EditorVisual({
   const nomeColuna = calc.nomeDe;
 
   useEffect(() => {
+    // Texto não consulta dados: a prévia é local, sem ir ao servidor a cada letra
+    if (v.tipo === 'texto') {
+      setPrevia({ dados: { texto: true } as unknown as DadosVisual });
+      return;
+    }
     let ativo = true;
     setPrevia({});
     const t = window.setTimeout(() => {
@@ -571,13 +593,17 @@ export function EditorVisual({
     if (tipo === v.tipo) return;
     const t = TIPOS.find((x) => x.tipo === tipo)!;
     setPrevia({});
-    setV((x) => ({ ...x, tipo, config: { ...configPadrao(tipo, consulta), filtrosVisual: x.config.filtrosVisual ?? [], calculadas: x.config.calculadas ?? [], tituloCor: x.config.tituloCor ?? null, tituloTamanho: x.config.tituloTamanho ?? null }, layout: novo ? { ...x.layout, ...t.tamanho } : x.layout }));
+    setV((x) => ({ ...x, tipo, config: { ...configPadrao(tipo, consulta), filtrosVisual: x.config.filtrosVisual ?? [], calculadas: x.config.calculadas ?? [], observacao: x.config.observacao ?? null, tituloCor: x.config.tituloCor ?? null, tituloTamanho: x.config.tituloTamanho ?? null }, layout: novo ? { ...x.layout, ...t.tamanho } : x.layout }));
   };
 
   const aplicar = () => {
+    if (v.tipo === 'texto') {
+      if (!String(c.texto ?? '').trim()) return setErro('Escreva o texto.');
+      return onAplicar({ ...v, titulo: tituloDoTexto(c.texto) || 'Texto' });
+    }
     if (!v.titulo.trim()) return setErro(v.tipo === 'imagem' ? 'Dê um nome à imagem (é o texto lido por leitores de tela e o título, se mostrado).' : 'Dê um título ao visual.');
     if (v.tipo === 'imagem' && !c.imagem) return setErro('Escolha a imagem.');
-    if (v.tipo !== 'imagem' && previa.erro && !previa.dados) return setErro(previa.erro);
+    if (!semConsulta(v.tipo) && previa.erro && !previa.dados) return setErro(previa.erro);
     onAplicar({ ...v, titulo: v.titulo.trim() });
   };
 
@@ -776,11 +802,121 @@ export function EditorVisual({
         </div>
         <div className="editor-visual">
           <div className="editor-visual-campos">
-            <div className="mb-3">
+            {v.tipo === 'texto' && (
+              <>
+                <div className="mb-3">
+                  <CFormLabel htmlFor="m-texto">Texto</CFormLabel>
+                  <CFormTextarea
+                    id="m-texto"
+                    rows={4}
+                    maxLength={5000}
+                    autoFocus
+                    value={c.texto ?? ''}
+                    placeholder="Ex.: Operação Itajaí — indicadores do mês"
+                    aria-describedby="m-texto-ajuda"
+                    onChange={(e) => setC('texto', e.target.value)}
+                  />
+                  <div id="m-texto-ajuda" className="form-text">
+                    As quebras de linha valem. Escreva entre <code>**</code> para negrito: <code>**Atenção:**</code> dados até ontem.
+                  </div>
+                </div>
+                <div className="row g-2 mb-3">
+                  <div className="col-sm-6">
+                    <CFormLabel htmlFor="m-estilo">Estilo</CFormLabel>
+                    <CFormSelect id="m-estilo" value={c.estilo ?? 'paragrafo'} onChange={(e) => setC('estilo', e.target.value)}>
+                      <option value="titulo">Título</option>
+                      <option value="subtitulo">Subtítulo</option>
+                      <option value="paragrafo">Parágrafo</option>
+                      <option value="legenda">Legenda (letra menor, discreta)</option>
+                    </CFormSelect>
+                  </div>
+                  <div className="col-sm-6">
+                    <CFormLabel htmlFor="m-fundo">Fundo</CFormLabel>
+                    <CFormSelect id="m-fundo" value={c.fundo ?? 'transparente'} onChange={(e) => setC('fundo', e.target.value)}>
+                      <option value="transparente">Sem fundo</option>
+                      <option value="cartao">Cartão, como os outros visuais</option>
+                      <option value="destaque">Destaque, com faixa na cor do sistema</option>
+                    </CFormSelect>
+                  </div>
+                  <div className="col-sm-6">
+                    <CFormLabel htmlFor="m-alinhar-texto">Alinhamento</CFormLabel>
+                    <CFormSelect id="m-alinhar-texto" value={c.alinhamento ?? 'esquerda'} onChange={(e) => setC('alinhamento', e.target.value)}>
+                      <option value="esquerda">Esquerda</option>
+                      <option value="centro">Centro</option>
+                      <option value="direita">Direita</option>
+                    </CFormSelect>
+                  </div>
+                  <div className="col-sm-6">
+                    <CFormLabel htmlFor="m-vertical">Posição na altura</CFormLabel>
+                    <CFormSelect id="m-vertical" value={c.vertical ?? 'centro'} onChange={(e) => setC('vertical', e.target.value)}>
+                      <option value="topo">Em cima</option>
+                      <option value="centro">No meio</option>
+                      <option value="base">Embaixo</option>
+                    </CFormSelect>
+                  </div>
+                  <div className="col-sm-4">
+                    <CFormLabel htmlFor="m-tam-texto">Tamanho (px)</CFormLabel>
+                    <CFormInput
+                      id="m-tam-texto"
+                      type="number"
+                      min={10}
+                      max={96}
+                      placeholder="Do estilo"
+                      value={c.tamanho ?? ''}
+                      onChange={(e) => setC('tamanho', e.target.value ? Math.min(96, Math.max(10, Number(e.target.value))) : null)}
+                    />
+                  </div>
+                  <div className="col-sm-4">
+                    <CFormLabel htmlFor="m-cor-texto">Cor</CFormLabel>
+                    <div className="d-flex gap-1">
+                      <CFormInput id="m-cor-texto" type="color" className="form-control-color" value={c.cor ?? '#1f2937'} onChange={(e) => setC('cor', e.target.value)} />
+                      {c.cor && (
+                        <CButton size="sm" color="secondary" variant="ghost" onClick={() => setC('cor', null)}>
+                          Padrão
+                        </CButton>
+                      )}
+                    </div>
+                  </div>
+                  <div className="col-sm-4">
+                    <CFormLabel htmlFor="m-cor-texto-escuro">Cor no tema escuro</CFormLabel>
+                    <div className="d-flex gap-1">
+                      <CFormInput id="m-cor-texto-escuro" type="color" className="form-control-color" value={c.corEscuro ?? '#e5e7eb'} onChange={(e) => setC('corEscuro', e.target.value)} />
+                      {c.corEscuro && (
+                        <CButton size="sm" color="secondary" variant="ghost" onClick={() => setC('corEscuro', null)}>
+                          Padrão
+                        </CButton>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+            <div className={`mb-3${v.tipo === 'texto' ? ' d-none' : ''}`}>
               <CFormLabel htmlFor="m-titulo">Título</CFormLabel>
               <CFormInput id="m-titulo" value={v.titulo} maxLength={120} onChange={(e) => setV((x) => ({ ...x, titulo: e.target.value }))} placeholder="Ex.: Faturamento por filial" />
             </div>
-            <div className={`mb-3${(consultas.length === 1 && buscarPrevia) || v.tipo === 'imagem' ? ' d-none' : ''}`}>
+            {v.tipo === 'kpi' && (
+              <div className="mb-3">
+                <CFormLabel htmlFor="m-rotulo">Texto abaixo do número (opcional)</CFormLabel>
+                <CFormInput id="m-rotulo" value={c.rotulo ?? ''} maxLength={80} placeholder="Ex.: no mês, sem impostos" onChange={(e) => setC('rotulo', e.target.value || null)} />
+              </div>
+            )}
+            <div className="mb-3">
+              <CFormLabel htmlFor="m-observacao">Observação (opcional)</CFormLabel>
+              <CFormTextarea
+                id="m-observacao"
+                rows={3}
+                maxLength={2000}
+                value={c.observacao ?? ''}
+                onChange={(e) => setC('observacao', e.target.value)}
+                placeholder="Como o valor é obtido, o que o dado significa, de onde vem…"
+                aria-describedby="m-observacao-ajuda"
+              />
+              <div id="m-observacao-ajuda" className="form-text">
+                Aparece no botão <span className="visual-info-exemplo">i</span> {v.tipo === 'texto' ? 'no canto do texto' : `ao lado do título${v.tipo === 'imagem' ? ' (ou no canto da imagem, sem título)' : ''}`}.
+              </div>
+            </div>
+            <div className={`mb-3${(consultas.length === 1 && buscarPrevia) || semConsulta(v.tipo) ? ' d-none' : ''}`}>
               <CFormLabel htmlFor="m-consulta">{rotuloOrigem}</CFormLabel>
               <CFormSelect
                 id="m-consulta"
@@ -788,7 +924,7 @@ export function EditorVisual({
                 onChange={(e) => {
                   const nova = consultas.find((x) => x.id === Number(e.target.value));
                   setPrevia({});
-                  setV((x) => ({ ...x, consultaId: Number(e.target.value), config: configPadrao(x.tipo, nova) }));
+                  setV((x) => ({ ...x, consultaId: Number(e.target.value), config: { ...configPadrao(x.tipo, nova), observacao: x.config.observacao ?? null, calculadas: calculadasDaOrigem(outros, Number(e.target.value)) } }));
                 }}
               >
                 {consultas.map((x) => (
@@ -799,11 +935,13 @@ export function EditorVisual({
               </CFormSelect>
               {consulta?.descricao && <div className="form-text">{consulta.descricao}</div>}
             </div>
-            {v.tipo !== 'imagem' && (
+            {!semConsulta(v.tipo) && (
               <EditorCalculadas
                 calculadas={c.calculadas ?? []}
                 colunas={colunasOrigem}
                 info={calc.info}
+                usos={(nome) => usosDaCalculada(outros, v.consultaId, nome, v.chave)}
+                alcance={`todos os visuais ${alcance === 'análise' ? 'deste cubo nesta análise' : 'desta consulta neste painel'}`}
                 onChange={(lista, removida) =>
                   setV((x) => ({ ...x, config: { ...(removida ? semReferencias(x.config, removida) : x.config), calculadas: lista } }))
                 }
@@ -851,10 +989,6 @@ export function EditorVisual({
                 {selColuna('m-medida', 'Valor', 'medida', c.agregacao === 'contagem' ? valoresContagem : valores)}
                 {agregacaoFormato}
                 {selColuna('m-meta', 'Meta (opcional)', 'meta', valores, true)}
-                <div className="mb-3">
-                  <CFormLabel htmlFor="m-rotulo">Texto abaixo do número (opcional)</CFormLabel>
-                  <CFormInput id="m-rotulo" value={c.rotulo ?? ''} maxLength={80} onChange={(e) => setC('rotulo', e.target.value || null)} />
-                </div>
               </>
             )}
             {(v.tipo === 'barra' || v.tipo === 'linha') && (
@@ -962,12 +1096,12 @@ export function EditorVisual({
                 </div>
               </>
             )}
-            {(v.tipo !== 'imagem' || c.mostrarTitulo) && aparencia}
+            {((v.tipo !== 'imagem' && v.tipo !== 'texto') || (v.tipo === 'imagem' && c.mostrarTitulo)) && aparencia}
           </div>
           <div className="editor-visual-previa">
             <span className="editor-visual-previa-rotulo">Prévia</span>
-            <div className="editor-visual-previa-area" style={{ height: v.tipo === 'kpi' ? 170 : v.tipo === 'imagem' ? 220 : 360 }}>
-              <Visual tipo={v.tipo} titulo={v.titulo || 'Sem título'} config={v.config} dados={previa.dados} erro={previa.erro} />
+            <div className="editor-visual-previa-area" style={{ height: v.tipo === 'kpi' ? 170 : v.tipo === 'imagem' ? 220 : v.tipo === 'texto' ? Math.max(110, Math.min(360, v.layout.h * 70)) : 360 }}>
+              <Visual tipo={v.tipo} titulo={v.tipo === 'texto' ? tituloDoTexto(c.texto) || 'Texto' : v.titulo || 'Sem título'} config={v.config} dados={previa.dados} erro={previa.erro} />
             </div>
           </div>
         </div>

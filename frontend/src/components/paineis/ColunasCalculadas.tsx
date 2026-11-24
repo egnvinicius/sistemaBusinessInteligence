@@ -383,7 +383,7 @@ export function semReferencias(config: Record<string, any>, nome: string): Recor
   if (Array.isArray(c.colunas)) c.colunas = c.colunas.filter((m: string) => m !== nome);
   if (Array.isArray(c.filtrosVisual)) c.filtrosVisual = c.filtrosVisual.filter((f: any) => f.coluna !== nome);
   if (Array.isArray(c.destaques)) c.destaques = c.destaques.filter((d: any) => d.coluna !== nome);
-  for (const k of ['rotulos', 'cores']) {
+  for (const k of ['rotulos', 'cores', 'formatos']) {
     if (c[k] && nome in c[k]) {
       c[k] = { ...c[k] };
       delete c[k][nome];

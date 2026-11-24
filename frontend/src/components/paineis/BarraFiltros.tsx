@@ -17,6 +17,31 @@ export type ValoresFiltros = Record<string, unknown>;
 export const valoresIniciais = (filtros: FiltroPainel[]): ValoresFiltros =>
   Object.fromEntries(filtros.map((f) => [f.parametro, f.padrao]));
 
+const dataBr = (s: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
+};
+
+/** O que está filtrado agora, em texto (para a tela cheia, onde a barra de filtros some) */
+export function resumoFiltros(filtros: FiltroPainel[], valores: ValoresFiltros): { nome: string; valor: string }[] {
+  const saida: { nome: string; valor: string }[] = [];
+  for (const f of filtros) {
+    const v = valores[f.parametro];
+    if (f.tipo === 'periodo') {
+      const p = (v ?? {}) as { de?: string | null; ate?: string | null };
+      if (p.de && p.ate) saida.push({ nome: f.nome, valor: `${dataBr(p.de)} a ${dataBr(p.ate)}` });
+      else if (p.de) saida.push({ nome: f.nome, valor: `a partir de ${dataBr(p.de)}` });
+      else if (p.ate) saida.push({ nome: f.nome, valor: `até ${dataBr(p.ate)}` });
+      continue;
+    }
+    const lista = (Array.isArray(v) ? v : v === null || v === undefined || v === '' ? [] : [v]).map(String);
+    if (!lista.length) continue;
+    const nomes = lista.map((c) => f.opcoes?.find((o) => String(o.codigo) === c)?.descricao ?? c);
+    saida.push({ nome: f.nome, valor: nomes.length > 3 ? `${nomes.slice(0, 2).join(', ')} e mais ${nomes.length - 2}` : nomes.join(', ') });
+  }
+  return saida;
+}
+
 interface Props {
   filtros: FiltroPainel[];
   valores: ValoresFiltros;

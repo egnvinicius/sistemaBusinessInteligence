@@ -3342,7 +3342,12 @@ body {
 }
 .calculadas-ajuda summary {
   cursor: pointer;
-  color: var(--bi-primary);
+  /* Cor do texto do tema (branco no escuro): a cor do sistema pode ser escura demais sobre o fundo escuro */
+  color: var(--cui-body-color);
+  font-weight: 600;
+}
+.calculadas-ajuda summary:hover {
+  text-decoration: underline;
 }
 .calculadas-ajuda ul {
   padding-inline-start: 1.1rem;
@@ -3584,4 +3589,85 @@ body {
 /* No montador, o texto sem fundo ganha um contorno leve para dar para achar e arrastar */
 .montador-item .visual--texto.fundo-transparente {
   border: 1px dashed var(--cui-border-color);
+}
+
+/* Botão Voltar do cabeçalho */
+.botao-voltar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--cui-border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cui-body-color);
+  font-size: 0.875rem;
+  line-height: 1.2;
+}
+.botao-voltar:hover {
+  border-color: var(--bi-primary);
+  color: var(--bi-primary);
+}
+.botao-voltar:focus-visible {
+  outline: 2px solid var(--bi-primary);
+  outline-offset: 2px;
+}
+.botao-voltar .icon {
+  width: 1rem;
+  height: 1rem;
+}
+@media (max-width: 575.98px) {
+  .botao-voltar span {
+    display: none;
+  }
+  .botao-voltar {
+    padding: 0.4rem;
+  }
+}
+
+/* Formato por coluna (editor de visual) */
+.seletor-formato {
+  min-width: 0;
+}
+.seletor-formato-ajuda {
+  font-size: 0.72rem;
+  color: var(--cui-secondary-color);
+  margin-top: 0.15rem;
+  overflow-wrap: anywhere;
+}
+.colunas-tabela.com-formato {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.1fr);
+}
+.colunas-series.com-formato {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.1fr) auto;
+}
+
+/* Tela cheia: nome do painel com o resumo dos filtros ao lado (a barra de filtros some) */
+.painel-tela-nome {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  min-width: 0;
+}
+.painel-tela-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.painel-tela-filtros li {
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--cui-border-color);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  color: var(--cui-body-color);
+  background: var(--cui-body-bg);
+  font-variant-numeric: tabular-nums;
+}
+.painel-tela-titulo .painel-tela-filtros li span {
+  color: var(--cui-secondary-color);
+  font-size: inherit;
 }

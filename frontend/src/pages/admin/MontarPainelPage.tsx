@@ -36,6 +36,7 @@ import { ehDesenvolvedor } from '../../types';
 import { EditorFiltrosVisual } from '../../components/paineis/EditorFiltrosVisual';
 import { EditorCalculadas, semReferencias, useCalculadas } from '../../components/paineis/ColunasCalculadas';
 import { IncluirExistente, type ObjetoExistente } from '../../components/paineis/IncluirExistente';
+import { SeletorFormato } from '../../components/paineis/SeletorFormato';
 import { aplicarComCalculadas, calculadasDaOrigem, unificarCalculadas, usosDaCalculada } from '../../lib/calculadasCompartilhadas';
 import { ICONES_INDICADOR } from '../../lib/iconesPainel';
 import { useAvisos } from '../../contexts/AvisosContext';
@@ -566,6 +567,23 @@ export function EditorVisual({
   const valores: ColunaConsulta[] = [...numericas, ...calc.agregadas];
   const valoresContagem: ColunaConsulta[] = [...colunas, ...calc.agregadas];
   const nomeColuna = calc.nomeDe;
+  const tipoDe = (n: string) => [...colunas, ...calc.agregadas].find((x) => x.nome === n)?.tipo;
+  /** Formato próprio de uma coluna (vazio = o do visual) */
+  const setFormatoColuna = (coluna: string, valor: string | null) =>
+    setV((x) => {
+      const fm = { ...(x.config.formatos ?? {}) };
+      if (valor) fm[coluna] = valor;
+      else delete fm[coluna];
+      return { ...x, config: { ...x.config, formatos: fm } };
+    });
+  /** Seletor de formato com rótulo, para um campo só (categoria, valor do indicador…) */
+  const formatoDoCampo = (id: string, rotulo: string, coluna: string | null | undefined) =>
+    coluna ? (
+      <div className="mb-3">
+        <CFormLabel htmlFor={id}>{rotulo}</CFormLabel>
+        <SeletorFormato rotuloAria={rotulo} tipo={tipoDe(coluna)} valor={c.formatos?.[coluna]} onChange={(f) => setFormatoColuna(coluna, f)} />
+      </div>
+    ) : null;
 
   useEffect(() => {
     // Texto não consulta dados: a prévia é local, sem ir ao servidor a cada letra
@@ -628,9 +646,10 @@ export function EditorVisual({
       <legend className="form-label fs-6">Valores (até 8 séries)</legend>
       {valores.length === 0 && <p className="text-body-secondary small">A consulta não tem colunas numéricas.</p>}
       {valores.length > 0 && (
-        <div className="colunas-series">
+        <div className="colunas-series com-formato">
           <span className="colunas-tabela-cab">Coluna no banco</span>
           <span className="colunas-tabela-cab">Nome exibido</span>
+          <span className="colunas-tabela-cab">Formato</span>
           <span className="colunas-tabela-cab">Cor</span>
           {valores.map((x) => {
             const marcada = medidasSel.includes(x.nome);
@@ -658,6 +677,7 @@ export function EditorVisual({
                     setC('rotulos', r);
                   }}
                 />
+                <SeletorFormato rotuloAria={`Formato de ${x.nome}`} tipo={x.tipo} disabled={!marcada} valor={c.formatos?.[x.nome]} onChange={(fm) => setFormatoColuna(x.nome, fm)} />
                 <div className="cor-serie">
                   <input
                     type="color"
@@ -988,12 +1008,14 @@ export function EditorVisual({
               <>
                 {selColuna('m-medida', 'Valor', 'medida', c.agregacao === 'contagem' ? valoresContagem : valores)}
                 {agregacaoFormato}
+                {formatoDoCampo('m-valor-formato', 'Formato próprio do valor (opcional)', c.medida)}
                 {selColuna('m-meta', 'Meta (opcional)', 'meta', valores, true)}
               </>
             )}
             {(v.tipo === 'barra' || v.tipo === 'linha') && (
               <>
                 {selColuna('m-cat', v.tipo === 'linha' ? 'Eixo horizontal (período ou categoria)' : 'Categoria', 'categoria', colunas)}
+                {formatoDoCampo('m-cat-formato', v.tipo === 'linha' ? 'Formato do eixo horizontal' : 'Formato da categoria', c.categoria)}
                 {medidasMultiplas}
                 {agregacaoFormato}
                 {v.tipo === 'barra' && (
@@ -1031,8 +1053,10 @@ export function EditorVisual({
             {v.tipo === 'pizza' && (
               <>
                 {selColuna('m-cat', 'Categoria (fatias)', 'categoria', colunas)}
+                {formatoDoCampo('m-cat-formato', 'Formato da categoria', c.categoria)}
                 {selColuna('m-medida', 'Valor', 'medida', c.agregacao === 'contagem' ? valoresContagem : valores)}
                 {agregacaoFormato}
+                {formatoDoCampo('m-valor-formato', 'Formato próprio do valor (opcional)', c.medida)}
                 <div className="mb-3">
                   <CFormLabel htmlFor="m-fatias">Máximo de fatias</CFormLabel>
                   <CFormSelect id="m-fatias" value={c.limite ?? 6} onChange={(e) => setC('limite', Number(e.target.value))}>
@@ -1050,9 +1074,10 @@ export function EditorVisual({
               <>
                 <fieldset className="mb-3">
                   <legend className="form-label fs-6">Colunas (nenhuma marcada = todas)</legend>
-                  <div className="colunas-tabela">
+                  <div className="colunas-tabela com-formato">
                     <span className="colunas-tabela-cab">Coluna no banco</span>
                     <span className="colunas-tabela-cab">Nome exibido</span>
+                    <span className="colunas-tabela-cab">Formato</span>
                     {colunas.map((x) => {
                       const marcada = (c.colunas ?? []).includes(x.nome);
                       const visivel = marcada || !(c.colunas ?? []).length;
@@ -1078,14 +1103,18 @@ export function EditorVisual({
                               setC('rotulos', rotulos);
                             }}
                           />
+                          <SeletorFormato rotuloAria={`Formato de ${x.nome}`} tipo={x.tipo} disabled={!visivel} valor={c.formatos?.[x.nome]} onChange={(fm) => setFormatoColuna(x.nome, fm)} />
                         </div>
                       );
                     })}
                   </div>
-                  <div className="form-text">Em branco, a tabela usa o nome da coluna. A ordem das colunas segue a ordem em que foram marcadas.</div>
+                  <div className="form-text">
+                    Em branco, a tabela usa o nome da coluna. A ordem das colunas segue a ordem em que foram marcadas. Formato "Padrão" usa o formato dos números escolhido
+                    abaixo.
+                  </div>
                 </fieldset>
                 <div className="mb-3">
-                  <CFormLabel htmlFor="m-formato">Formato dos números</CFormLabel>
+                  <CFormLabel htmlFor="m-formato">Formato dos números (padrão)</CFormLabel>
                   <CFormSelect id="m-formato" value={c.formato ?? 'numero'} onChange={(e) => setC('formato', e.target.value)}>
                     {Object.entries(NOMES_FORMATO).map(([k, n]) => (
                       <option key={k} value={k}>

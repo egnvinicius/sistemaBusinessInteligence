@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Outlet, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   CAvatar,
   CContainer,
@@ -14,7 +14,7 @@ import {
   CHeaderToggler,
 } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
-import { cilAccountLogout, cilLockLocked, cilMenu, cilSettings } from '@coreui/icons';
+import { cilAccountLogout, cilArrowLeft, cilLockLocked, cilMenu, cilSettings } from '@coreui/icons';
 import { AlternarTema } from '../components/AlternarTema';
 import { useAuth } from '../contexts/AuthContext';
 import { AvisosProvider } from '../contexts/AvisosContext';
@@ -43,6 +43,11 @@ export function AppLayout() {
 function Estrutura() {
   const { usuario, sair } = useAuth();
   const navigate = useNavigate();
+  // Volta para a página anterior do próprio sistema (o React Router numera as entradas do histórico)
+  const location = useLocation();
+  const podeVoltar = ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0;
+  // Painéis, análises e o montador usam a largura toda da tela (mais visuais por linha)
+  const larga = /^\/(painel\/|analises\/|admin\/paineis\/\d+\/montar)/.test(location.pathname);
   // Recolhida (só ícones) fica guardada no navegador; a gaveta do celular começa fechada
   const [recolhida, setRecolhida] = useState(lerRecolhida);
   const [gavetaAberta, setGavetaAberta] = useState(false);
@@ -74,6 +79,12 @@ function Estrutura() {
             >
               <CIcon icon={cilMenu} size="lg" />
             </CHeaderToggler>
+            {podeVoltar && (
+              <button type="button" className="botao-voltar" aria-label="Voltar à página anterior" onClick={() => navigate(-1)} title="Voltar à página anterior (Alt + ←)">
+                <CIcon icon={cilArrowLeft} />
+                <span>Voltar</span>
+              </button>
+            )}
             <CHeaderNav className="ms-auto align-items-center gap-2">
               <AlternarTema />
               <CDropdown variant="nav-item" alignment="end">
@@ -106,7 +117,7 @@ function Estrutura() {
           </CContainer>
         </CHeader>
         <div className="body flex-grow-1">
-          <CContainer lg className="px-4 pb-5">
+          <CContainer fluid={larga} lg={!larga} className={`px-4 pb-5${larga ? ' conteudo-largo' : ''}`}>
             <Outlet />
           </CContainer>
         </div>

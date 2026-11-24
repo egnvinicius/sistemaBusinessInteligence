@@ -4,7 +4,7 @@ import CIcon from '@coreui/icons-react';
 import { cilFullscreen, cilFullscreenExit, cilReload } from '@coreui/icons';
 import { mensagemDeErro } from '../../api/client';
 import { useTema } from '../../contexts/TemaContext';
-import { BarraFiltros, valoresIniciais, type FiltroPainel, type ValoresFiltros } from './BarraFiltros';
+import { BarraFiltros, resumoFiltros, valoresIniciais, type FiltroPainel, type ValoresFiltros } from './BarraFiltros';
 import { GradeVisuais } from './GradeVisuais';
 import type { DadosVisual, TipoVisual } from './Visual';
 
@@ -134,7 +134,20 @@ export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados
       ) : (
         <div ref={tela} className={`painel-tela${fundo ? ' com-fundo' : ''}`} style={fundo ? ({ '--painel-fundo': fundo } as CSSProperties) : undefined}>
           <div className="painel-tela-titulo">
-            <h2>{titulo}</h2>
+            <div className="painel-tela-nome">
+              <h2>{titulo}</h2>
+              {/* Em tela cheia a barra de filtros some: fica o resumo do que está filtrado */}
+              {telaCheia && (
+                <ul className="painel-tela-filtros" aria-label="Filtros aplicados">
+                  {resumoFiltros(def.filtros, valores).map((x) => (
+                    <li key={x.nome}>
+                      <span>{x.nome}:</span> {x.valor}
+                    </li>
+                  ))}
+                  {def.filtros.length > 0 && !resumoFiltros(def.filtros, valores).length && <li>Sem filtros: todos os dados</li>}
+                </ul>
+              )}
+            </div>
             <div className="d-flex align-items-center gap-3">
               {atualizadoEm && <span>Dados das {hora.format(atualizadoEm)} · atualiza a cada 5 min</span>}
               <CButton color="secondary" variant="outline" size="sm" onClick={alternarTelaCheia}>
@@ -143,7 +156,7 @@ export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados
               </CButton>
             </div>
           </div>
-          <BarraFiltros filtros={def.filtros} valores={valores} onChange={setValores} atualizando={carregando && Object.keys(resultado).length > 0} />
+          {!telaCheia && <BarraFiltros filtros={def.filtros} valores={valores} onChange={setValores} atualizando={carregando && Object.keys(resultado).length > 0} />}
           <GradeVisuais
             itens={def.visuais.map((v) => ({
               chave: String(v.id),

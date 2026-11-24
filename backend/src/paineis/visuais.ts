@@ -28,6 +28,8 @@ const titulo = {
   filtrosVisual: z.array(filtroVisualSchema).max(20).default([]),
   /** Colunas calculadas por fórmula (por linha ou agregadas), só deste visual */
   calculadas: z.array(calculadaSchema).max(20).default([]),
+  /** Formato próprio de cada coluna: id de um formato pronto ou "fmt:<padrão>" (aplicado só na tela) */
+  formatos: z.record(coluna, z.string().trim().min(1).max(110)).default({}),
   /** Observação para quem lê o painel: como o valor é obtido, o que significa etc. */
   observacao: z.string().trim().max(2000, 'A observação pode ter até 2.000 caracteres.').nullish().transform((x) => x || null),
 };

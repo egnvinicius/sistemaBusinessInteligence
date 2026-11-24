@@ -7,6 +7,7 @@ import { useTema } from '../../contexts/TemaContext';
 import { textoSobre } from '../../lib/cores';
 import { iconeIndicador } from '../../lib/iconesPainel';
 import { descreverFiltros } from '../../lib/filtrosVisual';
+import { aplicarFormato } from '../../lib/formatos';
 import { formatar, formatarCurto, paletaDoTema, rotuloCategoria, rotuloColuna, type Formato, type PaletaGrafico } from '../../lib/graficos';
 
 /* ---------- Tipos compartilhados ---------- */
@@ -317,9 +318,9 @@ function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carreg
         ) : tipo === 'kpi' ? (
           <Kpi d={dados as DadosKpi} formato={formato} config={config} tema={tema} />
         ) : tipo === 'tabela' ? (
-          <Tabela d={dados as DadosTabela} formato={formato} rotulos={config.rotulos} />
+          <Tabela d={dados as DadosTabela} formato={formato} rotulos={config.rotulos} formatos={config.formatos} />
         ) : verTabela ? (
-          <TabelaDoGrafico tipo={tipo} d={dados} formato={formato} rotulos={config.rotulos} />
+          <TabelaDoGrafico tipo={tipo} d={dados} formato={formato} config={config} />
         ) : (
           <Grafico tipo={tipo as "barra" | "linha" | "pizza"} config={config} d={dados} paleta={paleta} formato={formato} />
         )}
@@ -332,6 +333,14 @@ function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carreg
     </section>
   );
 }
+
+/** Formato próprio de uma coluna (config.formatos), se houver */
+const formatoDe = (config: Record<string, any>, coluna: string | null | undefined) => (coluna ? (config.formatos?.[coluna] as string | undefined) : undefined);
+/** Rótulo de categoria: o formato da coluna da categoria, ou o padrão (jan/26, 05/01/26…) */
+const rotuloCat = (config: Record<string, any>, c: string) => aplicarFormato(c, formatoDe(config, config.categoria)) ?? rotuloCategoria(c);
+/** Valor completo: o formato da coluna, ou o do visual */
+const valorFmt = (config: Record<string, any>, coluna: string | null | undefined, v: number | null | undefined, formato: Formato) =>
+  aplicarFormato(v, formatoDe(config, coluna)) ?? formatar(v, formato);
 
 function estaVazio(tipo: TipoVisual, d: DadosVisual) {
   if (tipo === 'kpi') return (d as DadosKpi).valor === null && (d as DadosKpi).linhas === 0;
@@ -361,8 +370,8 @@ function Kpi({ d, formato, config, tema }: { d: DadosKpi; formato: Formato; conf
         </span>
       )}
       <div className="kpi-textos">
-        <div className="kpi-valor" title={formatar(d.valor, formato)} style={{ color: config.valorCor ?? undefined, fontSize: config.valorTamanho ? `min(${config.valorTamanho}px, 17cqw)` : undefined }}>
-          {formatarCurto(d.valor, formato)}
+        <div className="kpi-valor" title={valorFmt(config, config.medida, d.valor, formato)} style={{ color: config.valorCor ?? undefined, fontSize: config.valorTamanho ? `min(${config.valorTamanho}px, 17cqw)` : undefined }}>
+          {aplicarFormato(d.valor, formatoDe(config, config.medida)) ?? formatarCurto(d.valor, formato)}
         </div>
         {config.rotulo && (
           <div className="kpi-rotulo" style={{ color: config.rotuloCor ?? undefined, fontSize: px(config.rotuloTamanho) }}>
@@ -375,7 +384,7 @@ function Kpi({ d, formato, config, tema }: { d: DadosKpi; formato: Formato; conf
               <CIcon icon={acima ? cilArrowTop : cilArrowBottom} size="sm" />
               {formatar(pct, 'percentual')} da meta
             </span>
-            <span className="kpi-meta-valor">Meta {formatarCurto(d.meta, formato)}</span>
+            <span className="kpi-meta-valor">Meta {aplicarFormato(d.meta, formatoDe(config, config.meta)) ?? formatarCurto(d.meta, formato)}</span>
             <div
               className="kpi-barra"
               role="progressbar"
@@ -462,7 +471,7 @@ function montarConfig(
     return {
       type: config.rosca === false ? 'pie' : 'doughnut',
       data: {
-        labels: pz.fatias.map((f) => f.nome),
+        labels: pz.fatias.map((f) => rotuloCat(config, f.nome)),
         datasets: [
           {
             data: pz.fatias.map((f) => f.valor),
@@ -492,7 +501,7 @@ function montarConfig(
               padding: 12,
               generateLabels: (chart) =>
                 pz.fatias.map((f, i) => ({
-                  text: `${f.nome}  ${formatar((f.valor / total) * 100, 'percentual')}`,
+                  text: `${rotuloCat(config, f.nome)}  ${formatar((f.valor / total) * 100, 'percentual')}`,
                   fillStyle: p.series[i % p.series.length],
                   strokeStyle: p.series[i % p.series.length],
                   fontColor: p.texto,
@@ -509,7 +518,7 @@ function montarConfig(
           tooltip: {
             ...tooltip,
             callbacks: {
-              label: (c) => ` ${c.label}: ${formatar(c.parsed as number, formato)} (${formatar(((c.parsed as number) / total) * 100, 'percentual')})`,
+              label: (c) => ` ${c.label}: ${valorFmt(config, config.medida, c.parsed as number, formato)} (${formatar(((c.parsed as number) / total) * 100, 'percentual')})`,
             },
           },
         },
@@ -521,12 +530,21 @@ function montarConfig(
   const horizontal = tipo === 'barra' && !!config.horizontal;
   const empilhado = tipo === 'barra' && !!config.empilhado && s.series.length > 1;
   const varias = s.series.length > 1;
+  // Eixo dos valores: o formato próprio das séries, quando todas usam o mesmo
+  const proprios = new Set(s.series.map((x) => formatoDe(config, x.nome) ?? ''));
+  const formatoEixo = proprios.size === 1 ? [...proprios][0] || null : null;
   const eixoValor = {
     beginAtZero: tipo === 'barra',
     stacked: empilhado,
     grid: { color: p.grade, drawTicks: false },
     border: { display: false },
-    ticks: { color: p.textoSecundario, font: fonte, padding: 8, maxTicksLimit: 6, callback: (v: string | number) => formatarCurto(Number(v), formato) },
+    ticks: {
+      color: p.textoSecundario,
+      font: fonte,
+      padding: 8,
+      maxTicksLimit: 6,
+      callback: (v: string | number) => (formatoEixo ? aplicarFormato(Number(v), formatoEixo) : null) ?? formatarCurto(Number(v), formato),
+    },
   };
   const eixoCategoria = {
     stacked: empilhado,
@@ -538,7 +556,7 @@ function montarConfig(
   return {
     type: tipo === 'barra' ? 'bar' : 'line',
     data: {
-      labels: s.categorias.map(rotuloCategoria),
+      labels: s.categorias.map((c) => rotuloCat(config, c)),
       datasets: s.series.map((serie, i) => {
         const cor = config.cores?.[serie.nome] ?? p.series[i % p.series.length];
         return tipo === 'barra'
@@ -588,8 +606,8 @@ function montarConfig(
         tooltip: {
           ...tooltip,
           callbacks: {
-            title: (itens: any[]) => (itens[0] ? s.categorias[itens[0].dataIndex] && rotuloCategoria(s.categorias[itens[0].dataIndex]) : ''),
-            label: (c: any) => ` ${c.dataset.label}: ${formatar(horizontal ? c.parsed.x : c.parsed.y, formato)}`,
+            title: (itens: any[]) => (itens[0] ? s.categorias[itens[0].dataIndex] && rotuloCat(config, s.categorias[itens[0].dataIndex]) : ''),
+            label: (c: any) => ` ${c.dataset.label}: ${valorFmt(config, s.series[c.datasetIndex]?.nome, horizontal ? c.parsed.x : c.parsed.y, formato)}`,
           },
         },
       },
@@ -599,8 +617,10 @@ function montarConfig(
 
 /* ---------- Tabelas ---------- */
 
-function celula(v: unknown, tipo: string, formato: Formato) {
+function celula(v: unknown, tipo: string, formato: Formato, proprio?: string) {
   if (v === null || v === undefined) return '—';
+  const f = aplicarFormato(v, proprio);
+  if (f !== null) return f;
   if (tipo === 'numero' && typeof v === 'number') return formatar(v, formato);
   if (tipo === 'data' && typeof v === 'string') return rotuloCategoria(v.slice(0, 10));
   return String(v);
@@ -619,7 +639,7 @@ function estiloCss(e?: EstiloDestaque): CSSProperties | undefined {
 
 type Ordem = { coluna: number; sentido: 'desc' | 'asc' } | null;
 
-function Tabela({ d, formato, rotulos }: { d: DadosTabela; formato: Formato; rotulos?: Record<string, string> }) {
+function Tabela({ d, formato, rotulos, formatos }: { d: DadosTabela; formato: Formato; rotulos?: Record<string, string>; formatos?: Record<string, string> }) {
   const [ordem, setOrdem] = useState<Ordem>(null);
 
   // Clique no título: decrescente → crescente → sem ordenação
@@ -698,7 +718,7 @@ function Tabela({ d, formato, rotulos }: { d: DadosTabela; formato: Formato; rot
                       style={estiloCss(ec)}
                       title={ec?.legenda}
                     >
-                      {celula(v, d.colunas[j].tipo, formato)}
+                      {celula(v, d.colunas[j].tipo, formato, formatos?.[d.colunas[j].nome])}
                     </td>
                   );
                 })}
@@ -711,13 +731,15 @@ function Tabela({ d, formato, rotulos }: { d: DadosTabela; formato: Formato; rot
   );
 }
 
-function TabelaDoGrafico({ tipo, d, formato, rotulos }: { tipo: TipoVisual; d: DadosVisual; formato: Formato; rotulos?: Record<string, string> }) {
+function TabelaDoGrafico({ tipo, d, formato, config }: { tipo: TipoVisual; d: DadosVisual; formato: Formato; config: Record<string, any> }) {
+  const rotulos: Record<string, string> | undefined = config.rotulos;
   if (tipo === 'pizza') {
     const pz = d as DadosPizza;
     return (
       <Tabela
         formato={formato}
-        d={{ colunas: [{ nome: 'categoria', tipo: 'texto' }, { nome: 'valor', tipo: 'numero' }], linhas: pz.fatias.map((f) => [f.nome, f.valor]), total: pz.fatias.length, aviso: null }}
+        formatos={config.medida && config.formatos?.[config.medida] ? { valor: config.formatos[config.medida] } : undefined}
+        d={{ colunas: [{ nome: 'categoria', tipo: 'texto' }, { nome: 'valor', tipo: 'numero' }], linhas: pz.fatias.map((f) => [rotuloCat(config, f.nome), f.valor]), total: pz.fatias.length, aviso: null }}
       />
     );
   }
@@ -726,9 +748,10 @@ function TabelaDoGrafico({ tipo, d, formato, rotulos }: { tipo: TipoVisual; d: D
     <Tabela
       formato={formato}
       rotulos={rotulos}
+      formatos={config.formatos}
       d={{
         colunas: [{ nome: 'categoria', tipo: 'texto' }, ...s.series.map((x) => ({ nome: x.nome, tipo: 'numero' as const }))],
-        linhas: s.categorias.map((c, i) => [rotuloCategoria(c), ...s.series.map((x) => x.valores[i])]),
+        linhas: s.categorias.map((c, i) => [rotuloCat(config, c), ...s.series.map((x) => x.valores[i])]),
         total: s.categorias.length,
         aviso: null,
       }}

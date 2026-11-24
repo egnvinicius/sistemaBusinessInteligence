@@ -71,15 +71,24 @@ export async function executarExecucao(execId: number) {
         : exec.origem === 'recuperacao'
           ? 'agenda, executada com atraso após a ferramenta voltar'
           : 'agenda';
-    await log('info', `Execução da tarefa ${exec.tarefa_nome} iniciada (${origemTexto}).`);
+    await log(
+      'info',
+      exec.acao_unica
+        ? `Execução só da ação ${exec.acao_unica}, da tarefa ${exec.tarefa_nome}, iniciada (${origemTexto}).`
+        : `Execução da tarefa ${exec.tarefa_nome} iniciada (${origemTexto}).`,
+    );
 
     const { rows: acoes } = await query<AcaoDaTarefa>(
       `SELECT ta.id AS tarefa_acao_id, a.id AS acao_id, a.nome, ta.ordem, ta.caso_erro, ta.tentativas, a.ativo,
               a.conexao_id, a.comando_sql, a.comando_limpeza, a.tabela_destino, a.tempo_maximo_min
          FROM tarefa_acoes ta JOIN acoes a ON a.id = ta.acao_id
-        WHERE ta.tarefa_id = $1 ORDER BY ta.ordem, ta.id`,
-      [exec.tarefa_id],
+        WHERE ta.tarefa_id = $1 AND ($2::int IS NULL OR ta.id = $2) ORDER BY ta.ordem, ta.id`,
+      [exec.tarefa_id, exec.acao_unica ? exec.tarefa_acao_id ?? -1 : null],
     );
+    if (!acoes.length && exec.acao_unica) {
+      await log('erro', `A ação ${exec.acao_unica} saiu da tarefa antes de a execução começar.`);
+      return await finalizar('erro', `A ação ${exec.acao_unica} saiu da tarefa.`);
+    }
     if (!acoes.length) {
       await log('erro', 'A tarefa não tem ações para executar.');
       return await finalizar('erro', 'A tarefa não tem ações para executar.');

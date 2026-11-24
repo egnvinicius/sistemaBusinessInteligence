@@ -80,6 +80,9 @@ Este pacote entrega as **Fases 0 a 5** do plano do projeto:
 - **Parâmetros:** valor padrão e valor diferente por linha de agenda. Podem ser fixos ou uma expressão calculada no SQL Server a cada execução (o antigo `EXEC=`). O botão "Calcular agora" mostra os valores sem carregar dados.
 - **Execução**
   - Uma tarefa por vez, numa fila. Botões "Executar agora" e "Parar".
+  - Na aba **Ações** da tarefa, cada ação tem dois botões (Gestor e Desenvolvedor):
+    - **Executar** (▷) roda só aquela ação, com os parâmetros da tarefa e sem as outras ações. Na lista de execuções ela aparece como "Só a ação X".
+    - **Log** mostra as últimas 30 vezes que a ação rodou na tarefa (inteira ou sozinha), com a situação, as linhas excluídas e inseridas, a duração e as linhas do log daquela ação.
   - Histórico com o log completo de cada execução: parâmetros usados, linhas excluídas e inseridas por ação, duração e erros.
 - **Regras de segurança da carga**
   - **Transação:** limpeza e carga acontecem juntas. Se algo falhar, nada muda na tabela, e os painéis nunca ficam com dados pela metade.
@@ -98,7 +101,8 @@ Este pacote entrega as **Fases 0 a 5** do plano do projeto:
   - **Select:** código e descrição lidos de uma tabela do `bi_dados`.
   - Lista e Select permitem marcar vários. Cada filtro tem um valor inicial, como "Ano atual" ou "Mês anterior".
 - **Montador** (Gestor e Desenvolvedor):
-  - grade de 12 colunas: arrastar para mover, puxar o canto para redimensionar;
+  - grade de 24 colunas: arrastar para mover, puxar o canto para redimensionar. A altura das linhas e o espaço entre os visuais acompanham a largura da tela (24 px e 16 px numa tela de 1920 px com o menu aberto), então o painel mantém o formato no notebook, no monitor largo e na TV. O montador usa a mesma geometria da visualização;
+  - nas imagens, o botão "Ajustar a altura à imagem" deixa o quadro com a proporção da imagem, mantendo a largura (usa o tamanho original guardado na biblioteca);
   - visuais: Indicador (com meta), Barras, Linhas, Pizza e Tabela, cada um com prévia ao vivo;
   - escolha dos filtros que aparecem no topo do painel.
 - **Visualização**
@@ -198,6 +202,26 @@ Este pacote entrega as **Fases 0 a 5** do plano do projeto:
 - Nos painéis, a busca mostra os visuais de todos os painéis montados (Gestor e Desenvolvedor). Se a consulta do visual usa filtros que o painel ainda não tem, há a opção de incluí-los junto.
 - Nas análises, a busca mostra os visuais das análises da própria pessoa, só de cubos que ela ainda pode usar. Se o cubo não estiver na análise, ele entra junto.
 - Um visual com `exec=` pode ser copiado por um Gestor, desde que a expressão venha sem mudança (ela já foi escrita por um Desenvolvedor). Criar ou alterar `exec=` continua só para Desenvolvedor.
+
+**Menu do botão direito:** dentro da ferramenta, o botão direito abre um menu próprio no lugar do menu do navegador. Nos campos de texto e editores de SQL, o menu do navegador continua, para copiar, colar e usar o corretor.
+- **Painel e análise abertos:** Recarregar dados, Tela cheia (ou Sair da tela cheia) e Editar, quando a pessoa pode editar. Em tela cheia o menu também aparece.
+- **Montador de painel:** sobre um visual, Editar, Filtros do visual, Ajustar a altura à imagem, Duplicar e Remover. Em qualquer ponto da tela, Adicionar visual, Incluir existente, Salvar painel e Ver painel.
+- **Análise em edição:** os mesmos atalhos do visual, mais Adicionar visual, Incluir existente, Trazer visuais de um painel, Pedir à IA (leva ao campo da IA), Salvar e Visualizar.
+- **Em todas as telas:** Voltar (quando há página anterior) e Recarregar a página.
+- O menu funciona pelo teclado: setas, Enter e Esc. Os botões que já existem nos visuais continuam.
+
+**Total na tabela:** no visual Tabela, cada coluna marcada tem o campo **Total**: Soma, Média, Mínimo ou Máximo (colunas numéricas) e Contagem (qualquer coluna).
+- O resultado aparece numa linha "Total" no fim da tabela, que fica presa embaixo enquanto a tabela rola, com o formato da coluna.
+- O total vale para todas as linhas filtradas, não só para as 1.000 que a tabela mostra. Nos cubos de ação ele é calculado no banco.
+- Desmarcar uma coluna tira o total dela.
+
+**Formato por coluna:** no editor de visual, cada coluna tem o seu **Formato**: as colunas da tabela, as séries dos gráficos, a categoria (ou o eixo do gráfico de linhas) e o valor do indicador e da pizza.
+- A lista começa por "Padrão" (o formato dos números do visual). Depois vêm as opções prontas em ordem alfabética: Ano, CNPJ, CPF, Data, Data curta, Data e hora, Decimal, Hora, Inteiro, Maiúsculas, Mês/ano, Mês por extenso, Minúsculas, Moeda, Número compacto, Percentual, Primeira letra maiúscula etc.
+- Por último, **Personalizado…** aceita um padrão no estilo do FORMAT do SQL Server, só para aquela coluna. Pode ser `FORMAT([anomes_referente], 'MM/yyyy')` ou só `MM/yyyy`, e o exemplo aparece enquanto se digita.
+  - Datas: `dd`, `MM`, `MMM`, `MMMM`, `yy`, `yyyy`, `HH`, `mm`, `ss`.
+  - Números: `#,##0.00`, `0000`, `N2`, `C0`, `P1` e seções `positivo;negativo`.
+  - Valores AAAAMM e AAAAMMDD (como `anomes_referente`) são lidos como data.
+- A formatação é feita só na tela: não muda os dados, os filtros nem a ordenação.
 
 **Colunas calculadas:** no editor de visual (painéis e análises) há a seção **Colunas calculadas**, para criar valores com fórmulas sem mudar a consulta, a ação SQL ou criar tabela virtual. Uma coluna criada em qualquer visual vale para todos os visuais do mesmo painel (ou análise) que usam a mesma consulta (ou cubo), inclusive nos filtros e destaques do visual, até 20 por consulta. Uma coluna usada em outro visual ou na fórmula de outra coluna não pode ser excluída até sair de lá. Ao abrir um painel antigo, se duas colunas tiverem o mesmo nome técnico e fórmulas diferentes, uma delas ganha outro nome, e os visuais continuam calculando como antes.
 - Escrita como no Excel em português: colunas entre colchetes `[quantidade]`, textos entre aspas `"Pneus"`, `;` entre os argumentos e vírgula decimal. Contas `+ - * /`, comparações `= <> > < >= <=` e `E`, `OU`, `NAO`. Maiúsculas e acentos não importam nas comparações de texto. Clicar numa coluna ou função insere na fórmula, e a fórmula é conferida enquanto se digita.

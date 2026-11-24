@@ -111,6 +111,7 @@ const paraExecucao = (e: any) =>
         mensagem: e.mensagem,
         parametros: e.parametros_json,
         solicitadoPor: e.usuario_nome ?? null,
+        acaoUnica: e.acao_unica ?? null,
         acoesTotal: e.acoes_total !== undefined ? Number(e.acoes_total) : undefined,
         acoesErro: e.acoes_erro !== undefined ? Number(e.acoes_erro) : undefined,
       }
@@ -294,6 +295,7 @@ export async function rotasTarefas(app: FastifyInstance) {
       janelaTentativasMin: t.janela_tentativas_min,
       proxima,
       acoes: acoes.map((a) => ({
+        id: a.id,
         acaoId: a.acao_id,
         nome: a.nome,
         ativo: a.ativo,
@@ -569,6 +571,71 @@ export async function rotasTarefas(app: FastifyInstance) {
     if (r.jaEmAndamento) return reply.code(409).send({ erro: 'A tarefa já está na fila ou em execução.', execucaoId: r.id });
     await auditar(request, 'tarefa_executada_manual', { id, execucao: r.id });
     return reply.code(202).send({ execucaoId: r.id });
+  });
+
+  /** Executa só uma ação da tarefa (com os parâmetros da tarefa), sem rodar as outras */
+  app.post('/:id/acoes/:tarefaAcaoId/executar', { preHandler: somenteAdmin }, async (request, reply) => {
+    const id = lerId(request.params, reply);
+    if (!id) return;
+    const tarefaAcaoId = Number((request.params as { tarefaAcaoId?: string }).tarefaAcaoId);
+    if (!Number.isInteger(tarefaAcaoId) || tarefaAcaoId <= 0) return reply.code(400).send({ erro: 'Ação inválida.' });
+    const { rows } = await query(
+      `SELECT a.nome, a.ativo FROM tarefa_acoes ta JOIN acoes a ON a.id = ta.acao_id WHERE ta.id = $1 AND ta.tarefa_id = $2`,
+      [tarefaAcaoId, id],
+    );
+    if (!rows[0]) return reply.code(404).send({ erro: 'A ação não está nesta tarefa. Salve as ações e tente de novo.' });
+    if (!rows[0].ativo) return reply.code(400).send({ erro: `A ação ${rows[0].nome} está inativa.` });
+    const r = await enfileirar({ tarefaId: id, origem: 'manual', usuarioId: request.user.sub, tarefaAcao: { id: tarefaAcaoId, nome: rows[0].nome } });
+    if (r.jaEmAndamento) return reply.code(409).send({ erro: 'A tarefa já está na fila ou em execução. Espere terminar para executar a ação.', execucaoId: r.id });
+    await auditar(request, 'acao_executada_manual', { id, tarefaAcaoId, acao: rows[0].nome, execucao: r.id });
+    return reply.code(202).send({ execucaoId: r.id });
+  });
+
+  /** Histórico de uma ação nas execuções desta tarefa (com as linhas do log que falam dela) */
+  app.get('/:id/acoes/:acaoId/historico', { preHandler: somenteAdmin }, async (request, reply) => {
+    const id = lerId(request.params, reply);
+    if (!id) return;
+    const acaoId = Number((request.params as { acaoId?: string }).acaoId);
+    if (!Number.isInteger(acaoId) || acaoId <= 0) return reply.code(400).send({ erro: 'Ação inválida.' });
+    const { rows } = await query(
+      `SELECT ea.execucao_id, ea.acao_nome, ea.situacao, ea.tentativas, ea.linhas_excluidas, ea.linhas_inseridas,
+              ea.mensagem, ea.inicio, ea.fim, e.origem, e.acao_unica, e.criado_em, u.nome AS usuario_nome
+         FROM execucao_acoes ea
+         JOIN execucoes e ON e.id = ea.execucao_id
+         LEFT JOIN usuarios u ON u.id = e.solicitado_por
+        WHERE e.tarefa_id = $1 AND ea.acao_id = $2
+        ORDER BY e.criado_em DESC, e.id DESC
+        LIMIT 30`,
+      [id, acaoId],
+    );
+    const ids = rows.map((r) => r.execucao_id);
+    const nome = rows[0]?.acao_nome as string | undefined;
+    // Linhas do log desta ação: o executor começa cada uma com "NOME_DA_AÇÃO:"
+    const { rows: logs } = ids.length
+      ? await query(
+          `SELECT execucao_id, nivel, mensagem, data_hora FROM execucao_logs
+            WHERE execucao_id = ANY($1::bigint[]) AND (mensagem LIKE $2 OR mensagem LIKE 'Parâmetros:%')
+            ORDER BY id`,
+          [ids, `${(nome ?? '').replace(/[%_\\]/g, (m) => `\\${m}`)}:%`],
+        )
+      : { rows: [] as any[] };
+    return rows.map((r) => ({
+      execucaoId: Number(r.execucao_id),
+      situacao: r.situacao,
+      tentativas: r.tentativas,
+      linhasExcluidas: r.linhas_excluidas === null ? null : Number(r.linhas_excluidas),
+      linhasInseridas: r.linhas_inseridas === null ? null : Number(r.linhas_inseridas),
+      mensagem: r.mensagem,
+      inicio: r.inicio,
+      fim: r.fim,
+      criadoEm: r.criado_em,
+      origem: r.origem,
+      sozinha: !!r.acao_unica,
+      solicitadoPor: r.usuario_nome ?? null,
+      logs: logs
+        .filter((l) => Number(l.execucao_id) === Number(r.execucao_id))
+        .map((l) => ({ nivel: l.nivel, mensagem: l.mensagem, dataHora: l.data_hora })),
+    }));
   });
 
   app.post('/:id/parar', { preHandler: somenteAdmin }, async (request, reply) => {

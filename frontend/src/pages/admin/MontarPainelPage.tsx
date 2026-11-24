@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useMenuContexto, visualDoAlvo, type ItemMenu } from '../../components/MenuContexto';
+import GridLayout, { type Layout } from 'react-grid-layout';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import {
@@ -23,12 +24,12 @@ import {
   CSpinner,
 } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
-import { cilBarChart, cilChartLine, cilChartPie, cilCopy, cilFilter, cilImage, cilMove, cilPencil, cilPlus, cilSpeedometer, cilText, cilTrash, cilViewColumn } from '@coreui/icons';
+import { cilBarChart, cilChartLine, cilChartPie, cilCopy, cilFilter, cilImage, cilMove, cilPencil, cilPlus, cilResizeHeight, cilSave, cilSpeedometer, cilText, cilTrash, cilViewColumn } from '@coreui/icons';
 import { SeletorImagem } from '../../components/paineis/SeletorImagem';
 import { api, mensagemDeErro } from '../../api/client';
 import { SeletorMultiplo } from '../../components/SeletorMultiplo';
 import { Visual, semConsulta, type DadosVisual, type TipoVisual } from '../../components/paineis/Visual';
-import { ALTURA_LINHA, ESPACO } from '../../components/paineis/GradeVisuais';
+import { COLUNAS, espacoDaGrade, alturaDaLinha, useLargura } from '../../components/paineis/GradeVisuais';
 import { EditorDestaques, SeletorCor } from '../../components/paineis/EditorDestaques';
 import { useTema } from '../../contexts/TemaContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -37,12 +38,13 @@ import { EditorFiltrosVisual } from '../../components/paineis/EditorFiltrosVisua
 import { EditorCalculadas, semReferencias, useCalculadas } from '../../components/paineis/ColunasCalculadas';
 import { IncluirExistente, type ObjetoExistente } from '../../components/paineis/IncluirExistente';
 import { SeletorFormato } from '../../components/paineis/SeletorFormato';
+import { alturaParaImagem } from '../../lib/ajusteImagem';
 import { aplicarComCalculadas, calculadasDaOrigem, unificarCalculadas, usosDaCalculada } from '../../lib/calculadasCompartilhadas';
 import { ICONES_INDICADOR } from '../../lib/iconesPainel';
 import { useAvisos } from '../../contexts/AvisosContext';
+import { useTituloPagina } from '../../contexts/AparenciaContext';
 import { NOMES_AGREGACAO, NOMES_FORMATO, paletaDoTema } from '../../lib/graficos';
 
-const Grade = WidthProvider(GridLayout);
 
 interface ColunaConsulta {
   nome: string;
@@ -79,13 +81,13 @@ export interface VisualMontagem {
 }
 
 export const TIPOS: { tipo: TipoVisual; nome: string; icone: string[]; uso: string; tamanho: { w: number; h: number } }[] = [
-  { tipo: 'kpi', nome: 'Indicador', icone: cilSpeedometer, uso: 'Um número de destaque, com meta opcional', tamanho: { w: 3, h: 2 } },
-  { tipo: 'barra', nome: 'Barras', icone: cilBarChart, uso: 'Comparar valores entre categorias', tamanho: { w: 6, h: 5 } },
-  { tipo: 'linha', nome: 'Linhas', icone: cilChartLine, uso: 'Evolução ao longo do tempo', tamanho: { w: 6, h: 5 } },
-  { tipo: 'pizza', nome: 'Pizza', icone: cilChartPie, uso: 'Participação de cada parte no total', tamanho: { w: 4, h: 5 } },
-  { tipo: 'tabela', nome: 'Tabela', icone: cilViewColumn, uso: 'Os dados linha a linha', tamanho: { w: 6, h: 5 } },
-  { tipo: 'imagem', nome: 'Imagem/logo', icone: cilImage, uso: 'Um logo ou uma figura da biblioteca', tamanho: { w: 2, h: 2 } },
-  { tipo: 'texto', nome: 'Texto', icone: cilText, uso: 'Título, legenda ou uma informação escrita', tamanho: { w: 6, h: 1 } },
+  { tipo: 'kpi', nome: 'Indicador', icone: cilSpeedometer, uso: 'Um número de destaque, com meta opcional', tamanho: { w: 6, h: 4 } },
+  { tipo: 'barra', nome: 'Barras', icone: cilBarChart, uso: 'Comparar valores entre categorias', tamanho: { w: 12, h: 10 } },
+  { tipo: 'linha', nome: 'Linhas', icone: cilChartLine, uso: 'Evolução ao longo do tempo', tamanho: { w: 12, h: 10 } },
+  { tipo: 'pizza', nome: 'Pizza', icone: cilChartPie, uso: 'Participação de cada parte no total', tamanho: { w: 8, h: 10 } },
+  { tipo: 'tabela', nome: 'Tabela', icone: cilViewColumn, uso: 'Os dados linha a linha', tamanho: { w: 12, h: 10 } },
+  { tipo: 'imagem', nome: 'Imagem/logo', icone: cilImage, uso: 'Um logo ou uma figura da biblioteca', tamanho: { w: 4, h: 4 } },
+  { tipo: 'texto', nome: 'Texto', icone: cilText, uso: 'Título, legenda ou uma informação escrita', tamanho: { w: 12, h: 2 } },
 ];
 
 /** Nome interno de um texto (para a lista e a busca): a primeira linha, sem marcações */
@@ -96,8 +98,10 @@ let contador = 0;
 export const novaChave = () => `n${Date.now()}${contador++}`;
 
 export function MontarPainelPage() {
+  const [refGrade, larguraGrade] = useLargura<HTMLDivElement>();
   const { id } = useParams();
   const avisar = useAvisos();
+  const navigate = useNavigate();
   const [painel, setPainel] = useState<{
     id: number;
     nome: string;
@@ -118,6 +122,7 @@ export function MontarPainelPage() {
   const [editando, setEditando] = useState<VisualMontagem | null>(null);
   const [filtrando, setFiltrando] = useState<VisualMontagem | null>(null);
   const [incluindo, setIncluindo] = useState(false);
+  useTituloPagina(painel ? `Montar: ${painel.nome}` : null);
   const [levarFiltros, setLevarFiltros] = useState(true);
   const { usuario } = useAuth();
   const [previas, setPrevias] = useState<Record<string, { dados?: DadosVisual; erro?: string }>>({});
@@ -161,7 +166,45 @@ export function MontarPainelPage() {
   const alterar = (fn: (v: VisualMontagem[]) => VisualMontagem[]) => {
     setVisuais((a) => unificarCalculadas(fn(a)));
     setAlterado(true);
+  };  /** Deixa o quadro da imagem com a proporção dela, mantendo a largura */
+  const ajustarImagem = async (v: VisualMontagem) => {
+    try {
+      const h = await alturaParaImagem(v, larguraGrade);
+      if (!h) return avisar('A imagem não tem o tamanho original registrado; ajuste arrastando a borda.', 'erro');
+      alterar((a) => a.map((x) => (x.chave === v.chave ? { ...x, layout: { ...x.layout, h } } : x)));
+    } catch (e) {
+      avisar(mensagemDeErro(e), 'erro');
+    }
   };
+  /** Ações de um visual (usadas pela barra do visual e pelo menu do botão direito) */
+  const duplicar = (v: VisualMontagem) =>
+    alterar((a) => [...a, { ...v, chave: novaChave(), titulo: `${v.titulo} (cópia)`, layout: { ...v.layout, y: a.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0) } }]);
+  const remover = (v: VisualMontagem) => alterar((a) => a.filter((x) => x.chave !== v.chave));
+
+  // Menu do botão direito: atalhos do painel e, sobre um visual, os dele
+  useMenuContexto((alvo) => {
+    if (!painel || alvo.closest('.modal')) return [];
+    const v = visuais.find((x) => x.chave === visualDoAlvo(alvo));
+    const fim = visuais.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0);
+    const doVisual: ItemMenu[] = v
+      ? [
+          { rotulo: `Editar "${v.titulo}"`, icone: cilPencil, acao: () => setEditando(v) },
+          ...(!semConsulta(v.tipo) ? [{ rotulo: 'Filtros do visual', icone: cilFilter, acao: () => setFiltrando(v) }] : []),
+          ...(v.tipo === 'imagem' && v.config.imagem ? [{ rotulo: 'Ajustar a altura à imagem', icone: cilResizeHeight, acao: () => ajustarImagem(v) }] : []),
+          { rotulo: 'Duplicar', icone: cilCopy, acao: () => duplicar(v) },
+          { rotulo: 'Remover', icone: cilTrash, perigo: true, acao: () => remover(v) },
+        ]
+      : [];
+    const doPainel: ItemMenu[] = [
+      { rotulo: 'Adicionar visual', icone: cilPlus, acao: () => setEditando(novoVisual('barra', consultas[0], fim)), desativado: !consultas.length },
+      { rotulo: 'Incluir existente', icone: cilCopy, acao: () => setIncluindo(true) },
+      { rotulo: 'Salvar painel', icone: cilSave, acao: () => salvar(), desativado: !alterado || salvando },
+      { rotulo: 'Ver painel', acao: () => navigate(`/painel/${painel.id}`) },
+    ];
+    return [...doVisual, ...doPainel.map((x, i) => (i === 0 && doVisual.length ? { ...x, separar: true } : x))];
+  });
+
+
 
   const aoMoverGrade = useCallback((layout: Layout[]) => {
     setVisuais((atual) => {
@@ -200,8 +243,8 @@ export function MontarPainelPage() {
       visuais.map((v) => ({
         i: v.chave,
         ...v.layout,
-        minW: v.tipo === 'kpi' || semConsulta(v.tipo) ? 1 : 3,
-        minH: v.tipo === 'kpi' || semConsulta(v.tipo) ? 1 : 3,
+        minW: semConsulta(v.tipo) ? 1 : v.tipo === 'kpi' ? 2 : 6,
+        minH: semConsulta(v.tipo) ? 1 : v.tipo === 'kpi' ? 2 : 6,
       })),
     [visuais],
   );
@@ -344,14 +387,17 @@ export function MontarPainelPage() {
       ) : (
         <>
           <div
+            ref={refGrade}
             className="montador-grade"
             style={(tema === 'escuro' ? fundos.fundoEscuro : fundos.fundoClaro) ? { backgroundColor: (tema === 'escuro' ? fundos.fundoEscuro : fundos.fundoClaro)! } : undefined}
           >
-            <Grade
+            {larguraGrade > 0 && (
+            <GridLayout
+              width={larguraGrade}
               layout={layout}
-              cols={12}
-              rowHeight={ALTURA_LINHA}
-              margin={[ESPACO, ESPACO]}
+              cols={COLUNAS}
+              rowHeight={alturaDaLinha(larguraGrade)}
+              margin={[espacoDaGrade(larguraGrade), espacoDaGrade(larguraGrade)]}
               containerPadding={[0, 0]}
               draggableHandle=".montador-arrastar"
               onLayoutChange={aoMoverGrade}
@@ -359,7 +405,7 @@ export function MontarPainelPage() {
               resizeHandles={['se']}
             >
               {visuais.map((v) => (
-                <div key={v.chave} className="montador-item">
+                <div key={v.chave} className="montador-item" data-visual={v.chave}>
                   <div className="montador-ferramentas">
                     <button type="button" className="montador-arrastar" title="Arrastar para mover" aria-label={`Mover ${v.titulo}`}>
                       <CIcon icon={cilMove} />
@@ -379,22 +425,28 @@ export function MontarPainelPage() {
                         {v.config.filtrosVisual?.length > 0 && <span className="montador-contagem">{v.config.filtrosVisual.length}</span>}
                       </button>
                     )}
+{v.tipo === 'imagem' && v.config.imagem && (
+                      <button type="button" title="Ajustar a altura à imagem" aria-label={`Ajustar ${v.titulo} à proporção da imagem`} onClick={() => ajustarImagem(v)}>
+                        <CIcon icon={cilResizeHeight} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       title="Duplicar"
                       aria-label={`Duplicar ${v.titulo}`}
-                      onClick={() => alterar((a) => [...a, { ...v, chave: novaChave(), titulo: `${v.titulo} (cópia)`, layout: { ...v.layout, y: fundo } }])}
+                      onClick={() => duplicar(v)}
                     >
                       <CIcon icon={cilCopy} />
                     </button>
-                    <button type="button" title="Remover" aria-label={`Remover ${v.titulo}`} onClick={() => alterar((a) => a.filter((x) => x.chave !== v.chave))}>
+                    <button type="button" title="Remover" aria-label={`Remover ${v.titulo}`} onClick={() => remover(v)}>
                       <CIcon icon={cilTrash} />
                     </button>
                   </div>
                   <Visual tipo={v.tipo} titulo={v.titulo} config={v.config} dados={previas[v.chave]?.dados} erro={previas[v.chave]?.erro} />
                 </div>
               ))}
-            </Grade>
+            </GridLayout>
+)}
           </div>
           <div className="mt-3">
             <CButton color="primary" variant="outline" onClick={() => setEditando(novoVisual('barra', consultas[0], fundo))} disabled={!consultas.length}>
@@ -446,7 +498,7 @@ export function MontarPainelPage() {
           onFechar={() => setIncluindo(false)}
           onIncluir={(o, titulo) => {
             const t = TIPOS.find((x) => x.tipo === o.tipo)!;
-            const tamanho = o.layout ? { w: Math.min(12, o.layout.w), h: o.layout.h } : t.tamanho;
+            const tamanho = o.layout ? { w: Math.min(COLUNAS, o.layout.w), h: o.layout.h } : t.tamanho;
             const novo: VisualMontagem = { chave: novaChave(), tipo: o.tipo, titulo, consultaId: o.consultaId, config: structuredClone(o.config), layout: { x: 0, y: fundo, ...tamanho } };
             alterar((a) => [...a, novo]);
             const faltam = o.filtros.filter((x) => !filtrosIds.includes(x.id)).map((x) => x.id);
@@ -1074,10 +1126,11 @@ export function EditorVisual({
               <>
                 <fieldset className="mb-3">
                   <legend className="form-label fs-6">Colunas (nenhuma marcada = todas)</legend>
-                  <div className="colunas-tabela com-formato">
+                  <div className="colunas-tabela com-formato com-total">
                     <span className="colunas-tabela-cab">Coluna no banco</span>
                     <span className="colunas-tabela-cab">Nome exibido</span>
                     <span className="colunas-tabela-cab">Formato</span>
+                    <span className="colunas-tabela-cab">Total</span>
                     {colunas.map((x) => {
                       const marcada = (c.colunas ?? []).includes(x.nome);
                       const visivel = marcada || !(c.colunas ?? []).length;
@@ -1087,7 +1140,14 @@ export function EditorVisual({
                             id={`m-col-${x.nome}`}
                             label={calc.rotulos[x.nome] ?? x.nome}
                             checked={marcada}
-                            onChange={(e) => setC('colunas', e.target.checked ? [...(c.colunas ?? []), x.nome] : (c.colunas ?? []).filter((m: string) => m !== x.nome))}
+                            onChange={(e) => {
+                              const lista = e.target.checked ? [...(c.colunas ?? []), x.nome] : (c.colunas ?? []).filter((m: string) => m !== x.nome);
+                              setV((y) => {
+                                // Coluna que sai da tabela leva junto o total dela (e, ao marcar a primeira, os totais das outras)
+                                const t = Object.fromEntries(Object.entries(y.config.totais ?? {}).filter(([n]) => !lista.length || lista.includes(n)));
+                                return { ...y, config: { ...y.config, colunas: lista, totais: t } };
+                              });
+                            }}
                           />
                           <CFormInput
                             size="sm"
@@ -1104,6 +1164,30 @@ export function EditorVisual({
                             }}
                           />
                           <SeletorFormato rotuloAria={`Formato de ${x.nome}`} tipo={x.tipo} disabled={!visivel} valor={c.formatos?.[x.nome]} onChange={(fm) => setFormatoColuna(x.nome, fm)} />
+                          <CFormSelect
+                            size="sm"
+                            aria-label={`Total de ${x.nome}`}
+                            disabled={!visivel}
+                            title={x.tipo === 'numero' ? undefined : 'Colunas que não são números só têm a contagem'}
+                            value={(c.totais ?? {})[x.nome] ?? ''}
+                            onChange={(e) => {
+                              const t = { ...(c.totais ?? {}) };
+                              if (e.target.value) t[x.nome] = e.target.value;
+                              else delete t[x.nome];
+                              setC('totais', t);
+                            }}
+                          >
+                            <option value="">Nenhum</option>
+                            {x.tipo === 'numero' && (
+                              <>
+                                <option value="soma">Soma</option>
+                                <option value="media">Média</option>
+                                <option value="minimo">Mínimo</option>
+                                <option value="maximo">Máximo</option>
+                              </>
+                            )}
+                            <option value="contagem">Contagem</option>
+                          </CFormSelect>
                         </div>
                       );
                     })}
@@ -1129,7 +1213,7 @@ export function EditorVisual({
           </div>
           <div className="editor-visual-previa">
             <span className="editor-visual-previa-rotulo">Prévia</span>
-            <div className="editor-visual-previa-area" style={{ height: v.tipo === 'kpi' ? 170 : v.tipo === 'imagem' ? 220 : v.tipo === 'texto' ? Math.max(110, Math.min(360, v.layout.h * 70)) : 360 }}>
+            <div className="editor-visual-previa-area" style={{ height: v.tipo === 'kpi' ? 170 : v.tipo === 'imagem' ? 220 : v.tipo === 'texto' ? Math.max(110, Math.min(360, v.layout.h * 35)) : 360 }}>
               <Visual tipo={v.tipo} titulo={v.tipo === 'texto' ? tituloDoTexto(c.texto) || 'Texto' : v.titulo || 'Sem título'} config={v.config} dados={previa.dados} erro={previa.erro} />
             </div>
           </div>

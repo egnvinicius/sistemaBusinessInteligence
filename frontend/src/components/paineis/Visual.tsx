@@ -46,6 +46,8 @@ export interface DadosTabela {
   /** Destaques por linha (mesma ordem de `linhas`) */
   estilos?: ({ linha?: EstiloDestaque; marcador?: EstiloDestaque; celulas?: Record<number, EstiloDestaque> } | null)[];
   marcador?: boolean;
+  /** Linha de total: valor de cada coluna com total (sobre todas as linhas filtradas) */
+  totais?: Record<string, number | null>;
   total: number;
   aviso: string | null;
 }
@@ -318,7 +320,7 @@ function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carreg
         ) : tipo === 'kpi' ? (
           <Kpi d={dados as DadosKpi} formato={formato} config={config} tema={tema} />
         ) : tipo === 'tabela' ? (
-          <Tabela d={dados as DadosTabela} formato={formato} rotulos={config.rotulos} formatos={config.formatos} />
+          <Tabela d={dados as DadosTabela} formato={formato} rotulos={config.rotulos} formatos={config.formatos} tipoTotal={config.totais} />
         ) : verTabela ? (
           <TabelaDoGrafico tipo={tipo} d={dados} formato={formato} config={config} />
         ) : (
@@ -639,7 +641,20 @@ function estiloCss(e?: EstiloDestaque): CSSProperties | undefined {
 
 type Ordem = { coluna: number; sentido: 'desc' | 'asc' } | null;
 
-function Tabela({ d, formato, rotulos, formatos }: { d: DadosTabela; formato: Formato; rotulos?: Record<string, string>; formatos?: Record<string, string> }) {
+function Tabela({
+  d,
+  formato,
+  rotulos,
+  formatos,
+  tipoTotal,
+}: {
+  d: DadosTabela;
+  formato: Formato;
+  rotulos?: Record<string, string>;
+  formatos?: Record<string, string>;
+  /** Tipo de cada total (soma, média…), da configuração */
+  tipoTotal?: Record<string, string>;
+}) {
   const [ordem, setOrdem] = useState<Ordem>(null);
 
   // Clique no título: decrescente → crescente → sem ordenação
@@ -726,6 +741,25 @@ function Tabela({ d, formato, rotulos, formatos }: { d: DadosTabela; formato: Fo
             );
           })}
         </tbody>
+        {d.totais && Object.keys(d.totais).length > 0 && (
+          <tfoot>
+            <tr>
+              {d.marcador && <td className="tabela-marcador" />}
+              {d.colunas.map((c, j) => {
+                const tem = !!d.totais && c.nome in d.totais;
+                // Contagem é sempre um número inteiro, seja qual for o formato da coluna
+                const contagem = tipoTotal?.[c.nome] === 'contagem';
+                const v = tem ? d.totais![c.nome] : null;
+                const rotulo = j === 0 && !tem;
+                return (
+                  <td key={c.nome} className={tem ? 'num' : ''} {...(rotulo ? { scope: 'row' } : {})}>
+                    {rotulo ? 'Total' : tem ? (contagem ? formatar(v, 'numero') : celula(v, 'numero', formato, formatos?.[c.nome])) : ''}
+                  </td>
+                );
+              })}
+            </tr>
+          </tfoot>
+        )}
       </table>
     </div>
   );

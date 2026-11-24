@@ -151,7 +151,7 @@ export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, bu
             ) : (
               <>
                 <span className="editor-visual-previa-rotulo">Prévia</span>
-                <div className="editor-visual-previa-area" style={{ height: escolhido.tipo === 'kpi' ? 170 : escolhido.tipo === 'imagem' ? 220 : escolhido.tipo === 'texto' ? Math.max(110, Math.min(300, (escolhido.layout?.h ?? 2) * 70)) : 340 }}>
+                <div className="editor-visual-previa-area" style={{ height: escolhido.tipo === 'kpi' ? 170 : escolhido.tipo === 'imagem' ? 220 : escolhido.tipo === 'texto' ? Math.max(110, Math.min(300, (escolhido.layout?.h ?? 4) * 35)) : 340 }}>
                   <Visual tipo={escolhido.tipo} titulo={titulo || escolhido.titulo} config={escolhido.config} dados={dados?.dados} erro={dados?.erro} carregando={!dados} />
                 </div>
                 <div className="mt-3">

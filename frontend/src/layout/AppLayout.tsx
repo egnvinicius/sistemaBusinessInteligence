@@ -14,7 +14,8 @@ import {
   CHeaderToggler,
 } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
-import { cilAccountLogout, cilArrowLeft, cilLockLocked, cilMenu, cilSettings } from '@coreui/icons';
+import { cilAccountLogout, cilArrowLeft, cilLockLocked, cilMenu, cilReload, cilSettings } from '@coreui/icons';
+import { ProvedorMenuContexto, type ItemMenu } from '../components/MenuContexto';
 import { AlternarTema } from '../components/AlternarTema';
 import { useAuth } from '../contexts/AuthContext';
 import { AvisosProvider } from '../contexts/AvisosContext';
@@ -54,74 +55,83 @@ function Estrutura() {
 
   if (!usuario) return null;
 
-  return (
-    <div className={`app${recolhida ? ' barra-recolhida' : ''}`}>
-      <BarraLateral
-        recolhida={recolhida}
-        onRecolher={() =>
-          setRecolhida((v) => {
-            gravarRecolhida(!v);
-            return !v;
-          })
-        }
-        aberta={gavetaAberta}
-        onFechar={() => setGavetaAberta(false)}
-      />
+  // Menu do botão direito nas telas que não têm atalhos próprios
+  const menuPadrao = (): ItemMenu[] => [
+    ...(podeVoltar ? [{ rotulo: 'Voltar', icone: cilArrowLeft, atalho: 'Alt+←', acao: () => navigate(-1) }] : []),
+    { rotulo: 'Recarregar a página', icone: cilReload, atalho: 'F5', acao: () => window.location.reload() },
+  ];
 
-      <div className="wrapper d-flex flex-column min-vh-100">
-        <CHeader position="sticky" className="mb-4 p-0">
-          <CContainer fluid className="px-4">
-            <CHeaderToggler
-              className="d-lg-none"
-              onClick={() => setGavetaAberta(true)}
-              style={{ marginInlineStart: '-14px' }}
-              aria-label="Abrir o menu"
-            >
-              <CIcon icon={cilMenu} size="lg" />
-            </CHeaderToggler>
-            {podeVoltar && (
-              <button type="button" className="botao-voltar" aria-label="Voltar à página anterior" onClick={() => navigate(-1)} title="Voltar à página anterior (Alt + ←)">
-                <CIcon icon={cilArrowLeft} />
-                <span>Voltar</span>
-              </button>
-            )}
-            <CHeaderNav className="ms-auto align-items-center gap-2">
-              <AlternarTema />
-              <CDropdown variant="nav-item" alignment="end">
-                <CDropdownToggle caret={false} className="py-0 pe-0 d-flex align-items-center gap-2">
-                  <span className="d-none d-md-inline text-body">{usuario.nome}</span>
-                  <CAvatar color="primary" textColor="white" size="md">
-                    {iniciais(usuario.nome)}
-                  </CAvatar>
-                </CDropdownToggle>
-                <CDropdownMenu className="pt-0">
-                  <CDropdownHeader className="bg-body-secondary fw-semibold mb-2">
-                    {usuario.login} · {NOME_PERFIL[usuario.perfil]}
-                  </CDropdownHeader>
-                  <CDropdownItem as="button" onClick={() => navigate('/configuracoes')}>
-                    <CIcon icon={cilSettings} className="me-2" />
-                    Configurações
-                  </CDropdownItem>
-                  <CDropdownItem as="button" onClick={() => navigate('/trocar-senha')}>
-                    <CIcon icon={cilLockLocked} className="me-2" />
-                    Trocar senha
-                  </CDropdownItem>
-                  <CDropdownDivider />
-                  <CDropdownItem as="button" onClick={() => sair().then(() => navigate('/login'))}>
-                    <CIcon icon={cilAccountLogout} className="me-2" />
-                    Sair
-                  </CDropdownItem>
-                </CDropdownMenu>
-              </CDropdown>
-            </CHeaderNav>
-          </CContainer>
-        </CHeader>
-        <div className="body flex-grow-1">
-          <CContainer fluid={larga} lg={!larga} className={`px-4 pb-5${larga ? ' conteudo-largo' : ''}`}>
-            <Outlet />
-          </CContainer>
+  return (
+    <ProvedorMenuContexto padrao={menuPadrao}>
+      <div className={`app${recolhida ? ' barra-recolhida' : ''}`}>
+        <BarraLateral
+          recolhida={recolhida}
+          onRecolher={() =>
+            setRecolhida((v) => {
+              gravarRecolhida(!v);
+              return !v;
+            })
+          }
+          aberta={gavetaAberta}
+          onFechar={() => setGavetaAberta(false)}
+        />
+
+        <div className="wrapper d-flex flex-column min-vh-100">
+          <CHeader position="sticky" className="mb-4 p-0">
+            <CContainer fluid className="px-4">
+              <CHeaderToggler className="d-lg-none" onClick={() => setGavetaAberta(true)} style={{ marginInlineStart: '-14px' }} aria-label="Abrir o menu">
+                <CIcon icon={cilMenu} size="lg" />
+              </CHeaderToggler>
+              {podeVoltar && (
+                <button
+                  type="button"
+                  className="botao-voltar"
+                  aria-label="Voltar à página anterior"
+                  onClick={() => navigate(-1)}
+                  title="Voltar à página anterior (Alt + ←)"
+                >
+                  <CIcon icon={cilArrowLeft} />
+                  <span>Voltar</span>
+                </button>
+              )}
+              <CHeaderNav className="ms-auto align-items-center gap-2">
+                <AlternarTema />
+                <CDropdown variant="nav-item" alignment="end">
+                  <CDropdownToggle caret={false} className="py-0 pe-0 d-flex align-items-center gap-2">
+                    <span className="d-none d-md-inline text-body">{usuario.nome}</span>
+                    <CAvatar color="primary" textColor="white" size="md">
+                      {iniciais(usuario.nome)}
+                    </CAvatar>
+                  </CDropdownToggle>
+                  <CDropdownMenu className="pt-0">
+                    <CDropdownHeader className="bg-body-secondary fw-semibold mb-2">
+                      {usuario.login} · {NOME_PERFIL[usuario.perfil]}
+                    </CDropdownHeader>
+                    <CDropdownItem as="button" onClick={() => navigate('/configuracoes')}>
+                      <CIcon icon={cilSettings} className="me-2" />
+                      Configurações
+                    </CDropdownItem>
+                    <CDropdownItem as="button" onClick={() => navigate('/trocar-senha')}>
+                      <CIcon icon={cilLockLocked} className="me-2" />
+                      Trocar senha
+                    </CDropdownItem>
+                    <CDropdownDivider />
+                    <CDropdownItem as="button" onClick={() => sair().then(() => navigate('/login'))}>
+                      <CIcon icon={cilAccountLogout} className="me-2" />
+                      Sair
+                    </CDropdownItem>
+                  </CDropdownMenu>
+                </CDropdown>
+              </CHeaderNav>
+            </CContainer>
+          </CHeader>
+          <div className="body flex-grow-1">
+            <CContainer fluid={larga} lg={!larga} className={`px-4 pb-5${larga ? ' conteudo-largo' : ''}`}>
+              <Outlet />
+            </CContainer>
+          </div>
         </div>
       </div>
-    </div>
+    </ProvedorMenuContexto>
   );
 }

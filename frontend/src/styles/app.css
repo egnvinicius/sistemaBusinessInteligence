@@ -1274,7 +1274,7 @@ body {
 /* Grade de visuais (12 colunas, mesma geometria do montador) */
 .grade-painel {
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--colunas, 24), minmax(0, 1fr));
   grid-auto-rows: var(--altura-linha);
   gap: var(--espaco);
 }
@@ -1290,7 +1290,7 @@ body {
   .grade-item {
     grid-column: 1 / -1 !important;
     grid-row: auto !important;
-    height: calc(var(--h) * var(--altura-linha) + (var(--h) - 1) * var(--espaco));
+    height: calc(var(--h) * var(--altura-base) + (var(--h) - 1) * var(--espaco-base));
     min-height: 140px;
   }
   .grade-item:has(.visual--kpi) {
@@ -3670,4 +3670,98 @@ body {
 .painel-tela-titulo .painel-tela-filtros li span {
   color: var(--cui-secondary-color);
   font-size: inherit;
+}
+/* Celular (visuais empilhados): título, texto e logo não precisam da altura mínima dos gráficos */
+@media (max-width: 767.98px) {
+  .grade-item:has(.visual--texto),
+  .grade-item:has(.visual--imagem) {
+    min-height: 0;
+  }
+}
+
+/* Linha de total da tabela: fica presa embaixo enquanto a tabela rola */
+.visual-tabela tfoot td {
+  position: sticky;
+  bottom: 0;
+  background: var(--cui-card-bg, var(--cui-body-bg));
+  border-top: 2px solid var(--cui-border-color);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.colunas-tabela.com-formato.com-total {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.8fr);
+}
+
+/* Lista de opções dos seletores múltiplos (filtros): altura limitada, com barra de rolagem */
+.form-multi-select-options {
+  max-height: min(20rem, 50vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* =========================================================
+   Menu do botão direito (no lugar do menu do navegador)
+   ========================================================= */
+.menu-contexto {
+  position: fixed;
+  z-index: 3000;
+  min-width: 13rem;
+  max-width: 20rem;
+  padding: 0.3rem;
+  border: 1px solid var(--cui-border-color);
+  border-radius: 0.5rem;
+  background: var(--cui-body-bg);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.22);
+  font-size: 0.875rem;
+}
+.menu-contexto button {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: 0.35rem;
+  background: transparent;
+  color: var(--cui-body-color);
+  text-align: start;
+}
+.menu-contexto button:hover:not(:disabled),
+.menu-contexto button:focus-visible {
+  background: color-mix(in srgb, var(--bi-primary) 12%, transparent);
+  outline: none;
+}
+.menu-contexto button:disabled {
+  color: var(--cui-secondary-color);
+  opacity: 0.6;
+}
+.menu-contexto button.perigo {
+  color: var(--cui-danger);
+}
+.menu-contexto-icone {
+  display: inline-grid;
+  place-items: center;
+  width: 1rem;
+  flex: none;
+}
+.menu-contexto-icone .icon {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+.menu-contexto-rotulo {
+  flex: 1;
+  min-width: 0;
+}
+.menu-contexto kbd {
+  font-size: 0.7rem;
+  padding: 0.05rem 0.35rem;
+  background: var(--cui-tertiary-bg);
+  color: var(--cui-secondary-color);
+  border: 1px solid var(--cui-border-color);
+  box-shadow: none;
+}
+.menu-contexto-separador {
+  height: 1px;
+  margin: 0.25rem 0.4rem;
+  background: var(--cui-border-color);
 }

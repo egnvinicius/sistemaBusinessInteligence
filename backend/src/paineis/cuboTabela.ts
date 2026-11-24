@@ -249,6 +249,18 @@ export async function calcularVisualDaTabela(tabela: string, colunasTabela: Colu
     gravarCache(chave, r);
   }
   const dados = calcularVisual({ ...v, config: configCalculo } as Visual, r);
+  // Total da tabela: no banco, sobre todas as linhas filtradas (a tabela mostra só as primeiras 1.000)
+  const totais = Object.entries((c.totais ?? {}) as Record<string, string>).filter(([n]) => (((configCalculo as any).colunas ?? []) as string[]).includes(n) && colunas.some((x) => x.nome === n));
+  if (v.tipo === 'tabela' && totais.length && dados) {
+    const sqlTotal = `SELECT ${totais.map(([n, t], i) => `(${agregacaoSql(t, n)})::float8 AS t${i}`).join(', ')} FROM ${tabela} ${where}`;
+    const chaveTotal = `total|${sqlTotal}|${JSON.stringify(valores)}`;
+    let linha = lerCache(chaveTotal) as unknown as Record<string, number | null> | null;
+    if (!linha) {
+      linha = await comLeitura(async (cliente) => (await cliente.query({ text: sqlTotal, values: valores, types: tiposPg } as any)).rows[0] ?? {});
+      gravarCache(chaveTotal, linha as any);
+    }
+    (dados as any).totais = Object.fromEntries(totais.map(([n], i) => [n, linha![`t${i}`] ?? null]));
+  }
   if (r.truncado && dados && 'aviso' in dados) {
     (dados as any).aviso =
       v.tipo === 'tabela' ? 'Mostrando as primeiras 1.000 linhas. Use filtros para ver o restante.' : 'Há categorias demais; só as primeiras 5.000 entraram no gráfico.';

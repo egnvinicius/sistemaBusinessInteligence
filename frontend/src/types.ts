@@ -265,6 +265,8 @@ export interface TarefaDetalhe {
   janelaTentativasMin: number;
   proxima: string | null;
   acoes: {
+    /** Id da ligação ação-tarefa (para executar só esta ação) */
+    id: number;
     acaoId: number;
     nome: string;
     ativo: boolean;
@@ -293,6 +295,8 @@ export interface Execucao {
   mensagem: string | null;
   parametros: Record<string, string> | null;
   solicitadoPor: string | null;
+  /** Execução de uma ação só: o nome dela */
+  acaoUnica?: string | null;
   acoesTotal?: number;
   acoesErro?: number;
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CButton } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
+import { useMenuContexto, type ItemMenu } from '../MenuContexto';
 import { cilFullscreen, cilFullscreenExit, cilReload } from '@coreui/icons';
 import { mensagemDeErro } from '../../api/client';
 import { useTema } from '../../contexts/TemaContext';
@@ -38,13 +39,15 @@ interface Props {
   carregarDados: (valores: ValoresFiltros, automatico?: boolean) => Promise<{ id: number; dados?: DadosVisual; erro?: string }[]>;
   /** O que mostrar quando não há visuais */
   vazio: ReactNode;
+  /** Atalhos da tela no menu do botão direito (Editar…), além de Recarregar e Tela cheia */
+  menu?: ItemMenu[];
 }
 
 /**
  * Tela de leitura de um painel (ou de uma análise): filtros no topo, visuais em grade,
  * recarregar e tela cheia. Em tela cheia (torres de controle), atualiza sozinha a cada 5 minutos.
  */
-export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados, vazio }: Props) {
+export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados, vazio, menu }: Props) {
   const [valores, setValores] = useState<ValoresFiltros>(() => valoresIniciais(def.filtros));
   const [resultado, setResultado] = useState<Resultado>({});
   const [carregando, setCarregando] = useState(false);
@@ -102,6 +105,16 @@ export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados
   }, [telaCheia, carregar]);
 
   const fundo = tema === 'escuro' ? def.fundoEscuro : def.fundoClaro;
+
+  useMenuContexto(() => [
+    ...(def.visuais.length
+      ? [
+          { rotulo: 'Recarregar dados', icone: cilReload, acao: () => carregar(valoresRef.current), desativado: carregando },
+          { rotulo: telaCheia ? 'Sair da tela cheia' : 'Tela cheia', icone: cilFullscreen, atalho: telaCheia ? 'Esc' : undefined, acao: alternarTelaCheia },
+        ]
+      : []),
+    ...(menu ?? []).map((m, i) => (i === 0 ? { ...m, separar: true } : m)),
+  ]);
 
   return (
     <>

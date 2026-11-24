@@ -166,7 +166,18 @@ export function TarefaPage() {
           <AbaExecucoes tarefaId={tarefaId} versao={versaoExecucoes} onAndamento={setAndamento} />
         </CTabPane>
         <CTabPane visible={aba === 'acoes'} role="tabpanel">
-          {aba === 'acoes' && <AbaAcoes tarefa={tarefa} editavel={dev} onSalvo={carregar} />}
+          {aba === 'acoes' && (
+            <AbaAcoes
+              tarefa={tarefa}
+              editavel={dev}
+              podeExecutar
+              onSalvo={carregar}
+              onExecutado={() => {
+                setAba('execucoes');
+                setVersaoExecucoes((v) => v + 1);
+              }}
+            />
+          )}
         </CTabPane>
         <CTabPane visible={aba === 'agenda'} role="tabpanel">
           {aba === 'agenda' && <AbaAgenda tarefa={tarefa} editavel={dev} onAlterado={carregar} />}

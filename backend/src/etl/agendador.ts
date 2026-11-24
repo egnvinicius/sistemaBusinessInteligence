@@ -24,6 +24,8 @@ export async function enfileirar(opcoes: {
   origem: 'agenda' | 'manual' | 'recuperacao';
   agendadoPara?: Date | null;
   usuarioId?: number | null;
+  /** Só esta ação da tarefa (execução manual de uma ação) */
+  tarefaAcao?: { id: number; nome: string } | null;
 }): Promise<{ id: number; jaEmAndamento: boolean }> {
   const client = await pool.connect();
   try {
@@ -54,9 +56,17 @@ export async function enfileirar(opcoes: {
       return { id: atual[0].id, jaEmAndamento: true };
     }
     const { rows } = await client.query(
-      `INSERT INTO execucoes (tarefa_id, agenda_id, origem, situacao, agendado_para, solicitado_por)
-       VALUES ($1, $2, $3, 'na_fila', $4, $5) RETURNING id`,
-      [opcoes.tarefaId, opcoes.agendaId ?? null, opcoes.origem, opcoes.agendadoPara ?? null, opcoes.usuarioId ?? null],
+      `INSERT INTO execucoes (tarefa_id, agenda_id, origem, situacao, agendado_para, solicitado_por, tarefa_acao_id, acao_unica)
+       VALUES ($1, $2, $3, 'na_fila', $4, $5, $6, $7) RETURNING id`,
+      [
+        opcoes.tarefaId,
+        opcoes.agendaId ?? null,
+        opcoes.origem,
+        opcoes.agendadoPara ?? null,
+        opcoes.usuarioId ?? null,
+        opcoes.tarefaAcao?.id ?? null,
+        opcoes.tarefaAcao?.nome ?? null,
+      ],
     );
     await client.query('COMMIT');
     return { id: rows[0].id, jaEmAndamento: false };

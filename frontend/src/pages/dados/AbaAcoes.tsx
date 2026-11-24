@@ -16,7 +16,8 @@ import {
   CTableRow,
 } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
-import { cilArrowBottom, cilArrowTop, cilTrash } from '@coreui/icons';
+import { cilArrowBottom, cilArrowTop, cilMediaPlay, cilNotes, cilTrash } from '@coreui/icons';
+import { HistoricoAcao } from './HistoricoAcao';
 import { api, mensagemDeErro } from '../../api/client';
 import { useAvisos } from '../../contexts/AvisosContext';
 import type { AcaoResumo, TarefaDetalhe } from '../../types';
@@ -31,8 +32,39 @@ interface Linha {
   tentativas: number;
 }
 
-export function AbaAcoes({ tarefa, editavel, onSalvo }: { tarefa: TarefaDetalhe; editavel: boolean; onSalvo: () => void }) {
+export function AbaAcoes({
+  tarefa,
+  editavel,
+  podeExecutar,
+  onSalvo,
+  onExecutado,
+}: {
+  tarefa: TarefaDetalhe;
+  editavel: boolean;
+  /** Gestor e Desenvolvedor podem executar uma ação sozinha */
+  podeExecutar: boolean;
+  onSalvo: () => void;
+  onExecutado: () => void;
+}) {
   const avisar = useAvisos();
+  const [executando, setExecutando] = useState<number | null>(null);
+  const [historico, setHistorico] = useState<{ acaoId: number; nome: string } | null>(null);
+
+  /** Executa só esta ação, com os parâmetros da tarefa (as outras não rodam) */
+  async function executarAcao(acaoId: number) {
+    const ta = tarefa.acoes.find((a) => a.acaoId === acaoId);
+    if (!ta) return;
+    setExecutando(acaoId);
+    try {
+      await api.post(`/tarefas/${tarefa.id}/acoes/${ta.id}/executar`);
+      avisar(`${ta.nome} entrou na fila, sem as outras ações da tarefa.`);
+      onExecutado();
+    } catch (e) {
+      avisar(mensagemDeErro(e), 'erro');
+    } finally {
+      setExecutando(null);
+    }
+  }
   const original: Linha[] = useMemo(
     () =>
       tarefa.acoes.map((a) => ({
@@ -53,7 +85,11 @@ export function AbaAcoes({ tarefa, editavel, onSalvo }: { tarefa: TarefaDetalhe;
 
   useEffect(() => setLinhas(original), [original]);
   useEffect(() => {
-    if (editavel) api.get<AcaoResumo[]>('/acoes').then((r) => setCatalogo(r.data)).catch(() => undefined);
+    if (editavel)
+      api
+        .get<AcaoResumo[]>('/acoes')
+        .then((r) => setCatalogo(r.data))
+        .catch(() => undefined);
   }, [editavel]);
 
   const alterado = JSON.stringify(linhas) !== JSON.stringify(original);
@@ -71,7 +107,11 @@ export function AbaAcoes({ tarefa, editavel, onSalvo }: { tarefa: TarefaDetalhe;
     setSalvando(true);
     try {
       await api.put(`/tarefas/${tarefa.id}/acoes`, {
-        acoes: linhas.map((l) => ({ acaoId: l.acaoId, casoErro: l.casoErro, tentativas: l.tentativas })),
+        acoes: linhas.map((l) => ({
+          acaoId: l.acaoId,
+          casoErro: l.casoErro,
+          tentativas: l.tentativas,
+        })),
       });
       avisar('Ações da tarefa salvas.');
       onSalvo();
@@ -99,9 +139,9 @@ export function AbaAcoes({ tarefa, editavel, onSalvo }: { tarefa: TarefaDetalhe;
                 <CTableHeaderCell>Destino</CTableHeaderCell>
                 <CTableHeaderCell>Se der erro</CTableHeaderCell>
                 <CTableHeaderCell>Tentativas</CTableHeaderCell>
-                {editavel && (
+                {(editavel || podeExecutar) && (
                   <CTableHeaderCell className="text-end">
-                    <span className="visually-hidden">Ordem e remoção</span>
+                    <span className="visually-hidden">Executar, ordem e remoção</span>
                   </CTableHeaderCell>
                 )}
               </CTableRow>
@@ -132,7 +172,11 @@ export function AbaAcoes({ tarefa, editavel, onSalvo }: { tarefa: TarefaDetalhe;
                         size="sm"
                         aria-label={`O que fazer se ${l.nome} der erro`}
                         value={l.casoErro}
-                        onChange={(e) => mudar(i, { casoErro: e.target.value as Linha['casoErro'] })}
+                        onChange={(e) =>
+                          mudar(i, {
+                            casoErro: e.target.value as Linha['casoErro'],
+                          })
+                        }
                       >
                         <option value="continuar">Continuar</option>
                         <option value="parar">Parar a tarefa</option>
@@ -153,36 +197,84 @@ export function AbaAcoes({ tarefa, editavel, onSalvo }: { tarefa: TarefaDetalhe;
                         className="campo-numero-curto"
                         aria-label={`Tentativas de ${l.nome}`}
                         value={l.tentativas}
-                        onChange={(e) => mudar(i, { tentativas: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })}
+                        onChange={(e) =>
+                          mudar(i, {
+                            tentativas: Math.max(1, Math.min(10, Number(e.target.value) || 1)),
+                          })
+                        }
                       />
                     ) : (
                       l.tentativas
                     )}
                   </CTableDataCell>
-                  {editavel && (
+                  {(editavel || podeExecutar) && (
                     <CTableDataCell className="text-end text-nowrap">
-                      <CButton color="secondary" variant="ghost" size="sm" disabled={i === 0} onClick={() => mover(i, -1)} aria-label={`Mover ${l.nome} para cima`}>
-                        <CIcon icon={cilArrowTop} />
-                      </CButton>
-                      <CButton
-                        color="secondary"
-                        variant="ghost"
-                        size="sm"
-                        disabled={i === linhas.length - 1}
-                        onClick={() => mover(i, 1)}
-                        aria-label={`Mover ${l.nome} para baixo`}
-                      >
-                        <CIcon icon={cilArrowBottom} />
-                      </CButton>
-                      <CButton
-                        color="danger"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setLinhas((ls) => ls.filter((_, j) => j !== i))}
-                        aria-label={`Tirar ${l.nome} da tarefa`}
-                      >
-                        <CIcon icon={cilTrash} />
-                      </CButton>
+                      {podeExecutar && (
+                        <CButton
+                          color="primary"
+                          variant="ghost"
+                          size="sm"
+                          className="me-2"
+                          disabled={alterado || !l.ativo || executando !== null || !tarefa.acoes.some((a) => a.acaoId === l.acaoId)}
+                          onClick={() => executarAcao(l.acaoId)}
+                          title={
+                            alterado
+                              ? 'Salve as ações antes de executar uma delas'
+                              : !l.ativo
+                                ? 'Ação inativa'
+                                : 'Executar só esta ação agora (as outras ações da tarefa não rodam)'
+                          }
+                          aria-label={`Executar só a ação ${l.nome}`}
+                        >
+                          <CIcon icon={cilMediaPlay} />
+                        </CButton>
+                      )}
+                      {podeExecutar && (
+                        <CButton
+                          color="secondary"
+                          variant="ghost"
+                          size="sm"
+                          className="me-2"
+                          onClick={() => setHistorico({ acaoId: l.acaoId, nome: l.nome })}
+                          title="Ver o log desta ação nas execuções da tarefa"
+                          aria-label={`Ver o log da ação ${l.nome}`}
+                        >
+                          <CIcon icon={cilNotes} />
+                        </CButton>
+                      )}
+                      {editavel && (
+                        <>
+                          <CButton
+                            color="secondary"
+                            variant="ghost"
+                            size="sm"
+                            disabled={i === 0}
+                            onClick={() => mover(i, -1)}
+                            aria-label={`Mover ${l.nome} para cima`}
+                          >
+                            <CIcon icon={cilArrowTop} />
+                          </CButton>
+                          <CButton
+                            color="secondary"
+                            variant="ghost"
+                            size="sm"
+                            disabled={i === linhas.length - 1}
+                            onClick={() => mover(i, 1)}
+                            aria-label={`Mover ${l.nome} para baixo`}
+                          >
+                            <CIcon icon={cilArrowBottom} />
+                          </CButton>
+                          <CButton
+                            color="danger"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setLinhas((ls) => ls.filter((_, j) => j !== i))}
+                            aria-label={`Tirar ${l.nome} da tarefa`}
+                          >
+                            <CIcon icon={cilTrash} />
+                          </CButton>
+                        </>
+                      )}
                     </CTableDataCell>
                   )}
                 </CTableRow>
@@ -216,7 +308,15 @@ export function AbaAcoes({ tarefa, editavel, onSalvo }: { tarefa: TarefaDetalhe;
                 if (!a) return;
                 setLinhas((ls) => [
                   ...ls,
-                  { acaoId: a.id, nome: a.nome, conexao: a.conexao.nome, tabelaDestino: a.tabelaDestino, ativo: a.ativo, casoErro: 'continuar', tentativas: 1 },
+                  {
+                    acaoId: a.id,
+                    nome: a.nome,
+                    conexao: a.conexao.nome,
+                    tabelaDestino: a.tabelaDestino,
+                    ativo: a.ativo,
+                    casoErro: 'continuar',
+                    tentativas: 1,
+                  },
                 ]);
                 setAdicionar('');
               }}
@@ -235,6 +335,7 @@ export function AbaAcoes({ tarefa, editavel, onSalvo }: { tarefa: TarefaDetalhe;
           </div>
         )}
       </CCardBody>
+      {historico && <HistoricoAcao tarefaId={tarefa.id} acaoId={historico.acaoId} nome={historico.nome} onFechar={() => setHistorico(null)} />}
     </CCard>
   );
 }

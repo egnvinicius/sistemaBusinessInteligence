@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
+import GridLayout, { type Layout } from 'react-grid-layout';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import {
@@ -22,6 +22,8 @@ import CIcon from '@coreui/icons-react';
 import {
   cilCalendar,
   cilCopy,
+  cilResizeHeight,
+  cilSave,
   cilFilter,
   cilLink,
   cilLinkBroken,
@@ -37,11 +39,14 @@ import {
 } from '@coreui/icons';
 import { api, detalheDoErro, mensagemDeErro } from '../../api/client';
 import { useAvisos } from '../../contexts/AvisosContext';
+import { useTituloPagina } from '../../contexts/AparenciaContext';
 import { BarraFiltros, type ValoresFiltros } from '../../components/paineis/BarraFiltros';
 import { EditorFiltrosVisual } from '../../components/paineis/EditorFiltrosVisual';
 import { IncluirExistente, type ObjetoExistente } from '../../components/paineis/IncluirExistente';
+import { useMenuContexto, visualDoAlvo, type ItemMenu } from '../../components/MenuContexto';
+import { alturaParaImagem } from '../../lib/ajusteImagem';
 import { aplicarComCalculadas, unificarCalculadas } from '../../lib/calculadasCompartilhadas';
-import { ALTURA_LINHA, ESPACO, GradeVisuais } from '../../components/paineis/GradeVisuais';
+import { COLUNAS, espacoDaGrade, GradeVisuais, alturaDaLinha, useLargura } from '../../components/paineis/GradeVisuais';
 import { Visual, semConsulta, type DadosVisual } from '../../components/paineis/Visual';
 import { configPadrao, EditorVisual, novaChave, TIPOS, type ConsultaResumo, type VisualMontagem } from '../admin/MontarPainelPage';
 import { EditorFiltrosTopo } from './EditorFiltrosTopo';
@@ -60,7 +65,6 @@ import {
   type Ponta,
 } from './modelo';
 
-const Grade = WidthProvider(GridLayout);
 const MAX_CUBOS = 6;
 
 interface PainelPronto {
@@ -116,6 +120,7 @@ interface ObjetoAnalise extends ObjetoExistente {
 }
 
 export function AnalisePage() {
+  const [refGrade, larguraGrade] = useLargura<HTMLDivElement>();
   const { id } = useParams();
   const nova = !id;
   const [busca] = useSearchParams();
@@ -124,6 +129,7 @@ export function AnalisePage() {
 
   // O que define a análise
   const [nome, setNome] = useState('');
+  useTituloPagina(nome || null);
   const [cubosIds, setCubosIds] = useState<number[]>([]);
   const [filtrosTopo, setFiltrosTopo] = useState<FiltroTopo[]>([]);
   const [ligacoes, setLigacoes] = useState<LigacoesCfg>(LIGACOES_VAZIAS);
@@ -262,7 +268,65 @@ export function AnalisePage() {
   const alterar = (fn: (v: VisualMontagem[]) => VisualMontagem[]) => {
     setVisuais((a) => unificarCalculadas(fn(a)));
     setAlterado(true);
+  };  /** Deixa o quadro da imagem com a proporção dela, mantendo a largura */
+  const ajustarImagem = async (v: VisualMontagem) => {
+    try {
+      const h = await alturaParaImagem(v, larguraGrade);
+      if (!h) return avisar('A imagem não tem o tamanho original registrado; ajuste arrastando a borda.', 'erro');
+      alterar((a) => a.map((x) => (x.chave === v.chave ? { ...x, layout: { ...x.layout, h } } : x)));
+    } catch (e) {
+      avisar(mensagemDeErro(e), 'erro');
+    }
   };
+  /** Ações de um visual (usadas pela barra do visual e pelo menu do botão direito) */
+  const duplicar = (v: VisualMontagem) =>
+    alterar((a) => [
+      ...a,
+      {
+        ...v,
+        chave: novaChave(),
+        titulo: `${v.titulo} (cópia)`.slice(0, 120),
+        config: structuredClone(v.config),
+        layout: { ...v.layout, x: 0, y: a.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0) },
+      },
+    ]);
+  const remover = (v: VisualMontagem) => alterar((a) => a.filter((x) => x.chave !== v.chave));
+
+  // Menu do botão direito: atalhos da análise e, sobre um visual, os dele
+  useMenuContexto((alvo) => {
+    if (!modelo || alvo.closest('.modal')) return [];
+    const v = visuais.find((x) => x.chave === visualDoAlvo(alvo));
+    const fim = visuais.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0);
+    const doVisual: ItemMenu[] = v
+      ? [
+          { rotulo: `Editar "${v.titulo}"`, icone: cilPencil, acao: () => setEditando(v) },
+          ...(v.tipo !== 'imagem' && v.tipo !== 'texto' ? [{ rotulo: 'Filtros só deste visual', icone: cilFilter, acao: () => setFiltrando(v) }] : []),
+          ...(v.tipo === 'imagem' && v.config.imagem ? [{ rotulo: 'Ajustar a altura à imagem', icone: cilResizeHeight, acao: () => ajustarImagem(v) }] : []),
+          { rotulo: 'Duplicar', icone: cilCopy, acao: () => duplicar(v) },
+          { rotulo: 'Remover', icone: cilTrash, perigo: true, acao: () => remover(v) },
+        ]
+      : [];
+    const daAnalise: ItemMenu[] = modelo.cubos.length
+      ? [
+          { rotulo: 'Adicionar visual', icone: cilPlus, acao: () => setEditando({ ...novoVisual(modelo.cubos[0], fim) }) },
+          { rotulo: 'Incluir existente', icone: cilCopy, acao: () => setIncluindo(true) },
+          { rotulo: 'Trazer visuais de um painel', icone: cilSpeedometer, acao: () => abrirPaineis() },
+          {
+            rotulo: 'Pedir à IA',
+            icone: cilSend,
+            acao: () => {
+              campoPedido.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+              campoPedido.current?.focus();
+            },
+          },
+          { rotulo: 'Salvar', icone: cilSave, acao: () => void salvar(), desativado: salvando || (!nova && !alterado) },
+          { rotulo: 'Visualizar', acao: () => void visualizar() },
+        ]
+      : [];
+    return [...doVisual, ...daAnalise.map((x, i) => (i === 0 && doVisual.length ? { ...x, separar: true } : x))];
+  });
+
+
   const mudarModelo = <T,>(set: (fn: (x: T) => T) => void, fn: (x: T) => T) => {
     set(fn);
     setAlterado(true);
@@ -447,7 +511,7 @@ export function AnalisePage() {
   }, []);
 
   const layout: Layout[] = useMemo(
-    () => visuais.map((v) => ({ i: v.chave, ...v.layout, minW: v.tipo === 'kpi' ? 2 : semConsulta(v.tipo) ? 1 : 3, minH: semConsulta(v.tipo) ? 1 : 2 })),
+    () => visuais.map((v) => ({ i: v.chave, ...v.layout, minW: semConsulta(v.tipo) ? 1 : v.tipo === 'kpi' ? 4 : 6, minH: semConsulta(v.tipo) ? 1 : 4 })),
     [visuais],
   );
 
@@ -788,12 +852,14 @@ export function AnalisePage() {
             />
           ) : (
             <>
-              <div className="montador-grade analise-grade">
-                <Grade
+              <div ref={refGrade} className="montador-grade analise-grade">
+                {larguraGrade > 0 && (
+                <GridLayout
+                  width={larguraGrade}
                   layout={layout}
-                  cols={12}
-                  rowHeight={ALTURA_LINHA}
-                  margin={[ESPACO, ESPACO]}
+                  cols={COLUNAS}
+                  rowHeight={alturaDaLinha(larguraGrade)}
+                  margin={[espacoDaGrade(larguraGrade), espacoDaGrade(larguraGrade)]}
                   containerPadding={[0, 0]}
                   draggableHandle=".montador-arrastar"
                   onLayoutChange={aoMoverGrade}
@@ -801,7 +867,7 @@ export function AnalisePage() {
                   resizeHandles={['se']}
                 >
                   {visuais.map((v) => (
-                    <div key={v.chave} className="montador-item">
+                    <div key={v.chave} className="montador-item" data-visual={v.chave}>
                       <div className="montador-ferramentas">
                         {variosCubos && <span className="montador-cubo" title={`Dados de ${nomeCubo(v.consultaId)}`}>{nomeCubo(v.consultaId)}</span>}
                         <button type="button" className="montador-arrastar" title="Arrastar para mover" aria-label={`Mover ${v.titulo}`}>
@@ -820,22 +886,28 @@ export function AnalisePage() {
                           <CIcon icon={cilFilter} />
                           {v.config.filtrosVisual?.length > 0 && <span className="montador-contagem">{v.config.filtrosVisual.length}</span>}
                         </button>}
+{v.tipo === 'imagem' && v.config.imagem && (
+                          <button type="button" title="Ajustar a altura à imagem" aria-label={`Ajustar ${v.titulo} à proporção da imagem`} onClick={() => ajustarImagem(v)}>
+                            <CIcon icon={cilResizeHeight} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           title="Duplicar"
                           aria-label={`Duplicar ${v.titulo}`}
-                          onClick={() => alterar((a) => [...a, { ...v, chave: novaChave(), titulo: `${v.titulo} (cópia)`.slice(0, 120), config: structuredClone(v.config), layout: { ...v.layout, x: 0, y: fundo } }])}
+                          onClick={() => duplicar(v)}
                         >
                           <CIcon icon={cilCopy} />
                         </button>
-                        <button type="button" title="Remover" aria-label={`Remover ${v.titulo}`} onClick={() => alterar((a) => a.filter((x) => x.chave !== v.chave))}>
+                        <button type="button" title="Remover" aria-label={`Remover ${v.titulo}`} onClick={() => remover(v)}>
                           <CIcon icon={cilTrash} />
                         </button>
                       </div>
                       <Visual tipo={v.tipo} titulo={v.titulo} config={v.config} dados={resultado[v.chave]?.dados} erro={resultado[v.chave]?.erro} />
                     </div>
                   ))}
-                </Grade>
+                </GridLayout>
+)}
               </div>
               <div className="mt-3 d-flex flex-wrap gap-2">
                 <CButton color="secondary" variant="outline" size="sm" onClick={() => setEditando(novoVisual(cubos[0], fundo))}>
@@ -900,7 +972,7 @@ export function AnalisePage() {
             const t = TIPOS.find((x) => x.tipo === o.tipo)!;
             const cuboId = semConsulta(o.tipo) ? (cubosIds.includes(o.cuboId) ? o.cuboId : cubos[0].id) : o.cuboId;
             if (!cubosIds.includes(cuboId)) mudarModelo(setCubosIds, (l) => (l.includes(cuboId) ? l : [...l, cuboId]));
-            const tamanho = o.layout ? { w: Math.min(12, o.layout.w), h: o.layout.h } : t.tamanho;
+            const tamanho = o.layout ? { w: Math.min(COLUNAS, o.layout.w), h: o.layout.h } : t.tamanho;
             alterar((a) => [...a, { chave: novaChave(), tipo: o.tipo, titulo, consultaId: cuboId, config: structuredClone(o.config), layout: { x: 0, y: fundo, ...tamanho } }]);
             setIncluindo(false);
             avisar(`"${titulo}" incluído na análise.`);

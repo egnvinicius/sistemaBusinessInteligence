@@ -206,7 +206,12 @@ export const origemSqlServer: Origem = {
           return;
         }
         colunas = lista;
-        processando = processando.then(() => opcoes.aoReceberColunas(lista));
+        processando = processando
+          .then(() => opcoes.aoReceberColunas(lista))
+          .catch((e) => {
+            erro ??= e;
+            req.cancel();
+          });
       });
 
       req.on('row', (linha: Record<string, unknown>) => {

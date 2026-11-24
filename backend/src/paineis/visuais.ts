@@ -92,6 +92,8 @@ export const configPorTipo = {
     /** Nome exibido no cabeçalho de cada coluna: { coluna_no_banco: "Nome para o usuário" } */
     rotulos: z.record(coluna, z.string().trim().max(80)).default({}),
     destaques: z.array(destaqueSchema).max(30).default([]),
+    /** Linha de total no fim da tabela: { coluna: soma | media | minimo | maximo | contagem } */
+    totais: z.record(coluna, z.enum(['soma', 'media', 'minimo', 'maximo', 'contagem'])).default({}),
     formato,
     ...titulo,
   }),
@@ -126,11 +128,12 @@ export const configPorTipo = {
 
 export type TipoVisual = keyof typeof configPorTipo;
 
+/** Posição na grade de 24 colunas (linhas de 24 px na largura de referência; a altura acompanha a tela) */
 export const layoutSchema = z.object({
-  x: z.number().int().min(0).max(11),
-  y: z.number().int().min(0).max(500),
-  w: z.number().int().min(1).max(12),
-  h: z.number().int().min(1).max(20),
+  x: z.number().int().min(0).max(23),
+  y: z.number().int().min(0).max(1000),
+  w: z.number().int().min(1).max(24),
+  h: z.number().int().min(1).max(80),
 });
 
 export const visualSchema = z
@@ -211,6 +214,11 @@ export function conferirColunas(v: Visual, colunas: { nome: string; tipo: string
       if (!d.corFundo && !d.corFonte) problemas.push(`escolha uma cor para o destaque ${i + 1}`);
       if (!['vazio', 'nao_vazio'].includes(d.condicao) && !String(d.valor ?? '').trim()) problemas.push(`informe o valor do destaque ${i + 1}`);
     });
+    for (const [n, t] of Object.entries(c.totais ?? {})) {
+      if (!existe(n)) problemas.push(`o total usa a coluna "${n}", que não existe na consulta`);
+      else if (c.colunas.length && !c.colunas.includes(n)) problemas.push(`o total usa a coluna "${n}", que não está marcada para aparecer na tabela`);
+      else if (t !== 'contagem') problemas.push(precisaNumero(n, false));
+    }
   }
   (c.filtrosVisual ?? []).forEach((f: any, i: number) => {
     if (agregadas.has(f.coluna)) problemas.push(semAgregada(f.coluna, 'em filtro'));
@@ -222,6 +230,12 @@ export function conferirColunas(v: Visual, colunas: { nome: string; tipo: string
 }
 
 /* ---------- Cálculo ---------- */
+
+/** Linha de total da tabela: calculada sobre todas as linhas filtradas (não só as 1.000 mostradas) */
+function totaisDaTabela(totais: Record<string, string> | undefined, nomes: string[], L: Record<string, unknown>[]) {
+  const pares = Object.entries(totais ?? {}).filter(([n]) => nomes.includes(n));
+  return pares.length ? Object.fromEntries(pares.map(([n, t]) => [n, agregar(L.map((l) => l[n]), t)])) : undefined;
+}
 
 function agregar(valores: unknown[], tipo: string): number | null {
   if (tipo === 'contagem') return valores.filter((v) => v !== null && v !== undefined).length;
@@ -341,6 +355,7 @@ export function calcularVisual(v: Visual, rOriginal: ResultadoConsulta) {
         linhas: visiveis.map((l) => nomes.map((n) => l[n] ?? null)),
         estilos: estilos.some(Boolean) ? estilos : undefined,
         marcador: (c.destaques ?? []).some((d: any) => d.alvo === 'marcador'),
+        totais: totaisDaTabela(c.totais, nomes, L),
         total: L.length,
         aviso: L.length > 1000 ? 'Mostrando as primeiras 1.000 linhas.' : aviso,
       };

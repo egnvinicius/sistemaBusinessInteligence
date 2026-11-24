@@ -38,7 +38,7 @@ function renomear(config: Record<string, any>, de: string, para: string): Record
   if (Array.isArray(c.colunas)) c.colunas = c.colunas.map(troca);
   if (Array.isArray(c.filtrosVisual)) c.filtrosVisual = c.filtrosVisual.map((f: any) => ({ ...f, coluna: troca(f.coluna) }));
   if (Array.isArray(c.destaques)) c.destaques = c.destaques.map((d: any) => ({ ...d, coluna: troca(d.coluna) }));
-  for (const k of ['rotulos', 'cores', 'formatos']) {
+  for (const k of ['rotulos', 'cores', 'formatos', 'totais']) {
     if (c[k] && de in c[k]) {
       const { [de]: valor, ...resto } = c[k];
       c[k] = { ...resto, [para]: valor };

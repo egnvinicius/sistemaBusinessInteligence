@@ -338,7 +338,10 @@ function comRotulos(v: Visual, colunas: ColunaCubo[]): Visual {
   return { ...v, config: { ...cfg, rotulos } };
 }
 
-/** Posiciona na grade: quem já existia (mesmo título) fica onde estava; os novos vão para baixo, da esquerda para a direita. */
+/**
+ * Posiciona na grade: quem já existia (mesmo título) fica onde estava; os novos vão para baixo, da esquerda para a direita.
+ * A IA pensa numa grade de 12 colunas e linhas de 64 px; a grade da tela tem o dobro de divisões (24 colunas, linhas de 24 px).
+ */
 function posicionar(visuais: { titulo: string; largura?: number; altura?: number; tipo: string }[], atuais: VisualAtual[]) {
   const TAMANHO: Record<string, [number, number]> = { kpi: [3, 2], barra: [6, 5], linha: [6, 5], pizza: [4, 5], tabela: [12, 6] };
   let fundo = atuais.reduce((m, v) => Math.max(m, v.layout.y + v.layout.h), 0);
@@ -349,11 +352,11 @@ function posicionar(visuais: { titulo: string; largura?: number; altura?: number
     const antes = atuais.find((a) => a.titulo.trim().toLowerCase() === v.titulo.trim().toLowerCase());
     if (antes) return antes.layout;
     const [wp, hp] = TAMANHO[v.tipo] ?? [6, 5];
-    const w = Math.min(12, Math.max(2, Math.round(v.largura ?? wp)));
-    const h = Math.min(8, Math.max(2, Math.round(v.altura ?? hp)));
+    const w = Math.min(12, Math.max(2, Math.round(v.largura ?? wp))) * 2;
+    const h = Math.min(8, Math.max(2, Math.round(v.altura ?? hp))) * 2;
     // Indicadores ficam numa faixa própria, sem dividir a linha com gráficos altos
     const kpi = v.tipo === 'kpi';
-    if (x + w > 12 || (ultimoKpi !== null && kpi !== ultimoKpi && x > 0)) {
+    if (x + w > 24 || (ultimoKpi !== null && kpi !== ultimoKpi && x > 0)) {
       fundo += alturaLinha;
       x = 0;
       alturaLinha = 0;

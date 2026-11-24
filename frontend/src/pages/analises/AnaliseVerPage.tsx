@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useTituloPagina } from '../../contexts/AparenciaContext';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CAlert, CBreadcrumb, CBreadcrumbItem, CCard, CCardBody, CSpinner } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
 import { cilLightbulb, cilPencil } from '@coreui/icons';
@@ -19,8 +20,10 @@ interface Definicao extends DefinicaoTela {
 /** Análise salva só para ver: sem a parte de montagem, com filtros no topo e tela cheia. */
 export function AnaliseVerPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [def, setDef] = useState<Definicao | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  useTituloPagina(def?.nome);
 
   useEffect(() => {
     let ativo = true;
@@ -63,6 +66,10 @@ export function AnaliseVerPage() {
       descricao={def.doUsuario ? null : `Análise de ${def.donoNome ?? 'outro usuário'} (só para ver)`}
       def={def}
       carregarDados={carregarDados}
+      menu={[
+        ...(def.doUsuario ? [{ rotulo: 'Editar', icone: cilPencil, acao: () => navigate(`/analises/${def.id}`) }] : []),
+        ...(def.painelId ? [{ rotulo: 'Ver como painel', acao: () => navigate(`/painel/${def.painelId}`) }] : []),
+      ]}
       antes={
         <CBreadcrumb className="mb-2">
           <CBreadcrumbItem>

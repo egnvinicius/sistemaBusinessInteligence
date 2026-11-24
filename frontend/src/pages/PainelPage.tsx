@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useTituloPagina } from '../contexts/AparenciaContext';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CBreadcrumb, CBreadcrumbItem, CCard, CCardBody, CSpinner } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
 import { cilBan, cilBarChart, cilPencil } from '@coreui/icons';
@@ -22,9 +23,11 @@ interface Definicao extends DefinicaoTela {
 export function PainelPage() {
   const { id } = useParams();
   const { usuario } = useAuth();
+  const navigate = useNavigate();
   const [painel, setPainel] = useState<PainelDetalhe | null>(null);
   const [def, setDef] = useState<Definicao | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  useTituloPagina(painel?.nome);
 
   useEffect(() => {
     let ativo = true;
@@ -81,6 +84,15 @@ export function PainelPage() {
       descricao={painel.descricao}
       def={def}
       carregarDados={carregarDados}
+      menu={
+        deAnalise
+          ? def.analiseDoUsuario
+            ? [{ rotulo: 'Editar análise', icone: cilPencil, acao: () => navigate(`/analises/${def.analiseId}`) }]
+            : []
+          : ehAdmin(usuario)
+            ? [{ rotulo: 'Editar (montar painel)', icone: cilPencil, acao: () => navigate(`/admin/paineis/${def.id}/montar`) }]
+            : []
+      }
       antes={
         <CBreadcrumb className="mb-2">
           <CBreadcrumbItem>{painel.grupo.nome}</CBreadcrumbItem>

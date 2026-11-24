@@ -98,6 +98,7 @@ export function AbaExecucoes(props: { tarefaId: number; versao: number; onAndame
                   <CTableDataCell className="small">
                     {ORIGEM[e.origem]}
                     {e.solicitadoPor && <span className="text-body-secondary"> · {e.solicitadoPor}</span>}
+                    {e.acaoUnica && <div className="text-body-secondary">Só a ação {e.acaoUnica}</div>}
                   </CTableDataCell>
                   <CTableDataCell>
                     <BadgeSituacao situacao={e.situacao} />
@@ -115,7 +116,7 @@ export function AbaExecucoes(props: { tarefaId: number; versao: number; onAndame
   );
 }
 
-const SITUACAO_ACAO: Record<ExecucaoDetalhe['acoes'][number]['situacao'], { rotulo: string; cor: string }> = {
+export const SITUACAO_ACAO: Record<ExecucaoDetalhe['acoes'][number]['situacao'], { rotulo: string; cor: string }> = {
   pendente: { rotulo: 'Aguardando', cor: 'light' },
   executando: { rotulo: 'Executando', cor: 'primary' },
   concluido: { rotulo: 'Concluída', cor: 'success' },
@@ -182,6 +183,7 @@ function DetalheExecucao({ id, onFechar }: { id: number; onFechar: () => void })
                 <dd>
                   {ORIGEM[d.origem]}
                   {d.solicitadoPor ? ` · ${d.solicitadoPor}` : ''}
+                  {d.acaoUnica ? ` · só a ação ${d.acaoUnica}` : ''}
                 </dd>
               </div>
               {d.agendadoPara && (

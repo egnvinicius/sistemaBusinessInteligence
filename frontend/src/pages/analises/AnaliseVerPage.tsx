@@ -6,6 +6,7 @@ import CIcon from '@coreui/icons-react';
 import { cilLightbulb, cilPencil } from '@coreui/icons';
 import { api, AUTOMATICO, mensagemDeErro } from '../../api/client';
 import type { ValoresFiltros } from '../../components/paineis/BarraFiltros';
+import type { RespostaDrill } from '../../components/paineis/Drills';
 import { TelaPainel, type DefinicaoTela } from '../../components/paineis/TelaPainel';
 import type { DadosVisual } from '../../components/paineis/Visual';
 
@@ -66,6 +67,7 @@ export function AnaliseVerPage() {
       descricao={def.doUsuario ? null : `Análise de ${def.donoNome ?? 'outro usuário'} (só para ver)`}
       def={def}
       carregarDados={carregarDados}
+      abrirDrill={async (visualId, pedido) => (await api.post<RespostaDrill>(`/analises/${id}/drill`, { visualId, ...pedido })).data}
       menu={[
         ...(def.doUsuario ? [{ rotulo: 'Editar', icone: cilPencil, acao: () => navigate(`/analises/${def.id}`) }] : []),
         ...(def.painelId ? [{ rotulo: 'Ver como painel', acao: () => navigate(`/painel/${def.painelId}`) }] : []),

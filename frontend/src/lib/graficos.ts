@@ -127,3 +127,14 @@ export const NOMES_FORMATO: Record<Formato, string> = {
   moeda: 'Moeda (R$)',
   percentual: 'Percentual (%)',
 };
+
+/** Cores informadas pela pessoa ("#24248a|#248a38"), na ordem; vazio se não houver */
+export function lerPaletaCores(texto: string | null | undefined): string[] {
+  return String(texto ?? '')
+    .split(/[|;,\s]+/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((x) => (x.startsWith('#') ? x : `#${x}`))
+    .filter((x) => /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(x))
+    .map((x) => (x.length === 4 ? `#${x[1]}${x[1]}${x[2]}${x[2]}${x[3]}${x[3]}` : x).toLowerCase());
+}

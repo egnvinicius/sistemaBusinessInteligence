@@ -209,6 +209,8 @@ export function problemaNoModelo(cubos: Map<number, CuboLinha>, filtros: FiltroT
 
 export interface VisualDaAnalise extends Visual {
   cuboId: number;
+  /** Condições a mais (drill: o item clicado e as herdadas) */
+  extras?: Cond[];
 }
 
 /** Contexto de um cálculo: lê cada consulta e cada conjunto de chaves uma vez só. */
@@ -311,6 +313,7 @@ export async function calcularAnalise(
           if (r) conds.push(r);
           else ignorados.push(f);
         }
+        conds.push(...(v.extras ?? []));
         let dados: any;
         let geradoEm: string;
         if (c.tabela) {

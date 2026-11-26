@@ -22,9 +22,11 @@ export function problemaNaExpressao(valor: string): string | null {
 }
 
 /** Todas as expressões exec= de uma configuração de visual (filtros e destaques). */
-export function expressoesDoConfig(config: any): string[] {
+export function expressoesDoConfig(config: any, comDrills = true): string[] {
   const valores = [...(config?.filtrosVisual ?? []), ...(config?.destaques ?? [])].map((x: any) => x?.valor);
-  return [...new Set(valores.filter(ehExpressao).map(textoDaExpressao))];
+  // As drills (e as drills delas) também contam
+  const dasDrills = (comDrills && Array.isArray(config?.drills) ? config.drills : []).flatMap((d: any) => expressoesDoConfig(d?.visual?.config));
+  return [...new Set([...valores.filter(ehExpressao).map(textoDaExpressao), ...dasDrills])];
 }
 
 /**

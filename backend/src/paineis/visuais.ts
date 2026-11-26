@@ -22,6 +22,70 @@ export const calculadaSchema = z.object({
   formula: z.string().trim().min(1, 'Escreva a fórmula da coluna calculada.').max(1000),
 });
 
+/* ---------- Drills ---------- */
+
+export const MAX_DRILLS = 5;
+/** Drills dentro de drills: até 4 níveis a partir do visual do painel */
+export const MAX_NIVEL_DRILL = 4;
+
+/**
+ * Drill: um visual já existente, copiado para dentro deste, que abre numa janela
+ * filtrado pelo item clicado (barra, fatia, ponto ou linha da tabela).
+ * A ligação é pelas colunas de mesmo nome e tipo; `ligacoes` (só Desenvolvedor) troca
+ * a ligação automática por pares de colunas escolhidos.
+ */
+export const drillSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,24}$/, 'Drill inválida.'),
+  /** Filtra pelo item clicado (desligado: abre sem o filtro do item) */
+  filtrarItem: z.boolean().default(true),
+  /** Mantém os filtros do painel/análise e os das drills anteriores */
+  manterFiltros: z.boolean().default(true),
+  ligacoes: z.array(z.object({ de: coluna, para: coluna })).max(20).default([]),
+  visual: z.object({
+    tipo: z.enum(['kpi', 'barra', 'linha', 'pizza', 'tabela'], { message: 'A drill precisa ser um indicador, gráfico ou tabela.' }),
+    titulo: z.string().trim().min(1, 'Dê um título à drill.').max(120),
+    consultaId: z.number().int().positive().nullable().default(null),
+    cuboId: z.number().int().positive().nullable().default(null),
+    config: z.record(z.string(), z.unknown()).default({}),
+  }),
+});
+export type Drill = z.infer<typeof drillSchema>;
+
+/** Confere e completa as drills de um visual (e as drills delas), com os valores padrão de cada tipo. */
+export function normalizarDrills(brutos: unknown[], nivel = 1): { drills: Drill[] } | { erro: string } {
+  if (!brutos.length) return { drills: [] };
+  if (nivel > MAX_NIVEL_DRILL) return { erro: `as drills podem ter até ${MAX_NIVEL_DRILL} níveis` };
+  const drills: Drill[] = [];
+  for (const b of brutos) {
+    const r = drillSchema.safeParse(b);
+    if (!r.success) return { erro: `drill: ${r.error.issues[0].message}` };
+    const nome = r.data.visual.titulo;
+    if (drills.some((d) => d.id === r.data.id)) return { erro: `a drill "${nome}" está repetida` };
+    const cfg = configPorTipo[r.data.visual.tipo].safeParse(r.data.visual.config);
+    if (!cfg.success) {
+      const campo = String(cfg.error.issues[0].path[0] ?? '');
+      return { erro: `drill "${nome}": ${campo === 'drills' ? cfg.error.issues[0].message : `configure ${NOMES_CAMPOS[campo] ?? campo}`}` };
+    }
+    const internas = normalizarDrills((cfg.data as any).drills ?? [], nivel + 1);
+    if ('erro' in internas) return internas;
+    drills.push({ ...r.data, visual: { ...r.data.visual, config: { ...(cfg.data as Record<string, unknown>), drills: internas.drills } } });
+  }
+  return { drills };
+}
+
+/** Todas as drills do visual, em qualquer nível. */
+export function todasAsDrills(config: any): Drill[] {
+  const lista: Drill[] = [];
+  const visitar = (c: any) => {
+    for (const d of (c?.drills ?? []) as Drill[]) {
+      lista.push(d);
+      visitar(d?.visual?.config);
+    }
+  };
+  visitar(config);
+  return lista;
+}
+
 const titulo = {
   tituloCor: corOpcional,
   tituloTamanho: tamanho(10, 48),
@@ -30,6 +94,30 @@ const titulo = {
   calculadas: z.array(calculadaSchema).max(20).default([]),
   /** Formato próprio de cada coluna: id de um formato pronto ou "fmt:<padrão>" (aplicado só na tela) */
   formatos: z.record(coluna, z.string().trim().min(1).max(110)).default({}),
+  /**
+   * Cores do gráfico em HEX separadas por "|" (#24248a|#248a38|#838a24). Usadas em sequência e
+   * repetidas do começo quando acabam: por barra (uma série), por série (várias) ou por fatia.
+   */
+  paletaCores: z
+    .string()
+    .max(600)
+    .nullish()
+    .transform((s, ctx) => {
+      const lista = (s ?? '')
+        .split(/[|;,\s]+/)
+        .map((x) => x.trim())
+        .filter(Boolean)
+        .map((x) => (x.startsWith('#') ? x : `#${x}`));
+      if (!lista.length) return null;
+      const ruim = lista.find((x) => !/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(x));
+      if (ruim) {
+        ctx.addIssue({ code: 'custom', message: `A cor "${ruim}" não é um HEX válido (ex.: #24248a).` });
+        return z.NEVER;
+      }
+      return lista.map((x) => x.toLowerCase()).join('|');
+    }),
+  /** Drills: outros visuais abertos a partir deste (conferidas em normalizarDrills) */
+  drills: z.array(z.unknown()).max(MAX_DRILLS, `Use no máximo ${MAX_DRILLS} drills por visual.`).default([]),
   /** Observação para quem lê o painel: como o valor é obtido, o que significa etc. */
   observacao: z.string().trim().max(2000, 'A observação pode ter até 2.000 caracteres.').nullish().transform((x) => x || null),
 };
@@ -148,11 +236,16 @@ export const visualSchema = z
     const r = configPorTipo[v.tipo].safeParse(v.config);
     if (!r.success) {
       const campo = String(r.error.issues[0].path[0] ?? '');
-      const motivo = campo === 'observacao' || campo === 'texto' ? r.error.issues[0].message : `configure ${NOMES_CAMPOS[campo] ?? campo}.`;
+      const motivo = campo === 'observacao' || campo === 'texto' || campo === 'paletaCores' || campo === 'drills' ? r.error.issues[0].message : `configure ${NOMES_CAMPOS[campo] ?? campo}.`;
       ctx.addIssue({ code: 'custom', message: `"${v.titulo}": ${motivo}` });
       return z.NEVER;
     }
-    return { ...v, config: r.data as Record<string, unknown> };
+    const drills = normalizarDrills((r.data as any).drills ?? []);
+    if ('erro' in drills) {
+      ctx.addIssue({ code: 'custom', message: `"${v.titulo}": ${drills.erro}.` });
+      return z.NEVER;
+    }
+    return { ...v, config: { ...(r.data as Record<string, unknown>), drills: drills.drills } as Record<string, unknown> };
   });
 
 const NOMES_CAMPOS: Record<string, string> = {

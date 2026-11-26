@@ -3765,3 +3765,204 @@ body {
   margin: 0.25rem 0.4rem;
   background: var(--cui-border-color);
 }
+
+/* Amostras das cores informadas no gráfico */
+.amostras-paleta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.35rem;
+}
+.amostras-paleta span {
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 0.25rem;
+  border: 1px solid var(--cui-border-color);
+}
+
+/* =========================================================
+   Drills
+   ========================================================= */
+.visual-drill-botao {
+  color: var(--bi-primary, var(--cui-primary));
+}
+.kpi-drill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--cui-border-radius);
+  background: transparent;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.kpi-drill:hover,
+.kpi-drill:focus-visible {
+  background: var(--cui-tertiary-bg);
+}
+.visual-tabela tbody tr.linha-drill {
+  cursor: pointer;
+}
+.visual-tabela tbody tr.linha-drill:hover td {
+  background: color-mix(in srgb, var(--bi-primary, var(--cui-primary)) 9%, transparent);
+}
+
+/* Janela da drill */
+.janela-drill .modal-dialog {
+  max-width: min(1280px, 94vw);
+}
+.drill-caminho {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 1rem;
+}
+.drill-caminho li {
+  font-weight: 400;
+  color: var(--cui-secondary-color);
+}
+.drill-caminho li + li::before {
+  content: '›';
+  margin-right: 0.35rem;
+  color: var(--cui-secondary-color);
+}
+.drill-caminho li[aria-current] strong,
+.drill-caminho li strong {
+  font-weight: 600;
+  color: var(--cui-body-color);
+}
+.drill-caminho .btn-link {
+  font-size: inherit;
+  vertical-align: baseline;
+}
+.drill-topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+.drill-abas {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  border-radius: var(--cui-border-radius);
+  background: var(--cui-tertiary-bg);
+}
+.drill-abas button {
+  padding: 0.2rem 0.7rem;
+  border: 0;
+  border-radius: var(--cui-border-radius-sm);
+  background: transparent;
+  color: var(--cui-secondary-color);
+  font-size: 0.85rem;
+}
+.drill-abas button.ativo {
+  background: var(--cui-body-bg);
+  color: var(--cui-body-color);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--cui-border-color);
+}
+.drill-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.drill-filtros li {
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--cui-border-color);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.drill-filtros li span {
+  color: var(--cui-secondary-color);
+}
+.drill-filtros li.sem {
+  border-style: dashed;
+  color: var(--cui-secondary-color);
+}
+.drill-area {
+  height: min(62vh, 620px);
+}
+.drill-area--kpi {
+  height: 190px;
+}
+
+/* Editor das drills */
+.lista-drills {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+.drill-item {
+  padding: 0.75rem;
+  border: 1px solid var(--cui-border-color);
+  border-radius: var(--cui-border-radius);
+}
+.drill-item-cabeca {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+.drill-item-fonte {
+  font-size: 0.8rem;
+  color: var(--cui-secondary-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 14rem;
+}
+.drill-item-acoes {
+  display: flex;
+  gap: 0.15rem;
+}
+.drill-item-opcoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  margin-top: 0.6rem;
+}
+.drill-item-ligacao {
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--cui-secondary-color);
+}
+.drill-ligacao-manual {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+.drill-ligacao-manual summary {
+  cursor: pointer;
+  color: var(--cui-secondary-color);
+}
+.drill-par {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.4rem 0;
+}
+@media (max-width: 575.98px) {
+  .drill-item-cabeca {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .drill-item-fonte {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

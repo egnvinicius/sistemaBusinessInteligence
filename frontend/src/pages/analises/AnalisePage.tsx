@@ -36,6 +36,7 @@ import {
   cilScreenDesktop,
   cilTrash,
   cilX,
+  cilLayers,
 } from '@coreui/icons';
 import { api, detalheDoErro, mensagemDeErro } from '../../api/client';
 import { useAvisos } from '../../contexts/AvisosContext';
@@ -43,6 +44,9 @@ import { useTituloPagina } from '../../contexts/AparenciaContext';
 import { BarraFiltros, type ValoresFiltros } from '../../components/paineis/BarraFiltros';
 import { EditorFiltrosVisual } from '../../components/paineis/EditorFiltrosVisual';
 import { IncluirExistente, type ObjetoExistente } from '../../components/paineis/IncluirExistente';
+import { EditorDrills, JanelaDrill, TIPOS_DRILL, type DrillConfig, type RespostaDrill } from '../../components/paineis/Drills';
+import { useAuth } from '../../contexts/AuthContext';
+import { ehDesenvolvedor } from '../../types';
 import { useMenuContexto, visualDoAlvo, type ItemMenu } from '../../components/MenuContexto';
 import { alturaParaImagem } from '../../lib/ajusteImagem';
 import { aplicarComCalculadas, unificarCalculadas } from '../../lib/calculadasCompartilhadas';
@@ -161,6 +165,9 @@ export function AnalisePage() {
   const [editando, setEditando] = useState<VisualMontagem | null>(null);
   const [filtrando, setFiltrando] = useState<VisualMontagem | null>(null);
   const [incluindo, setIncluindo] = useState(false);
+  const [drillsDe, setDrillsDe] = useState<VisualMontagem | null>(null);
+  const [testando, setTestando] = useState<{ v: VisualMontagem; item: Record<string, unknown> } | null>(null);
+  const { usuario } = useAuth();
   const campoPedido = useRef<HTMLTextAreaElement>(null);
   // Em telas estreitas os visuais ficam empilhados (sem arrastar)
   const [estreita, setEstreita] = useState(() => window.matchMedia('(max-width: 767.98px)').matches);
@@ -301,6 +308,7 @@ export function AnalisePage() {
       ? [
           { rotulo: `Editar "${v.titulo}"`, icone: cilPencil, acao: () => setEditando(v) },
           ...(v.tipo !== 'imagem' && v.tipo !== 'texto' ? [{ rotulo: 'Filtros só deste visual', icone: cilFilter, acao: () => setFiltrando(v) }] : []),
+          ...(v.tipo !== 'imagem' && v.tipo !== 'texto' ? [{ rotulo: `Drills${v.config.drills?.length ? ` (${v.config.drills.length})` : ''}…`, icone: cilLayers, acao: () => setDrillsDe(v) }] : []),
           ...(v.tipo === 'imagem' && v.config.imagem ? [{ rotulo: 'Ajustar a altura à imagem', icone: cilResizeHeight, acao: () => ajustarImagem(v) }] : []),
           { rotulo: 'Duplicar', icone: cilCopy, acao: () => duplicar(v) },
           { rotulo: 'Remover', icone: cilTrash, perigo: true, acao: () => remover(v) },
@@ -555,6 +563,22 @@ export function AnalisePage() {
   const fundo = visuais.reduce((m, v) => Math.max(m, v.layout.y + v.layout.h), 0);
   const ideias = sugestoes(cubos[0]?.colunas ?? []);
   const pares = cubos.flatMap((a, i) => cubos.slice(i + 1).map((b) => [a, b] as const));
+
+  /** Busca e prévia dos visuais das análises do usuário (Incluir existente e drills) */
+  const buscarObjetos = async (texto: string, tipo: string): Promise<ObjetoAnalise[]> => {
+    const r = await api.get('/analises/objetos', { params: { busca: texto, tipo: tipo || undefined, analiseId: id } });
+    return r.data.map((o: any) => ({
+      ...o,
+      origem: String(o.analiseId) === id ? `${o.analiseNome} (esta análise)` : o.analiseNome,
+      detalhe: o.tipo === 'imagem' ? 'Imagem' : o.tipo === 'texto' ? 'Texto' : o.cuboNome,
+    }));
+  };
+  const previaObjeto = async (o: ObjetoAnalise) => {
+    // Calcula no cubo de origem, sem os filtros do topo desta análise
+    const cuboId = semConsulta(o.tipo) ? cubos[0].id : o.cuboId;
+    const r = await api.post('/analises/dados', { cubos: [cuboId], visuais: [{ cuboId, tipo: o.tipo, titulo: o.titulo, config: o.config, layout: { x: 0, y: 0, w: 6, h: 4 } }] });
+    return { dados: r.data.visuais[0]?.dados as DadosVisual | undefined, erro: r.data.visuais[0]?.erro as string | undefined };
+  };
 
   return (
     <>
@@ -847,7 +871,14 @@ export function AnalisePage() {
               itens={visuais.map((v) => ({
                 chave: v.chave,
                 layout: v.layout,
-                visual: { tipo: v.tipo, titulo: v.titulo, config: v.config, dados: resultado[v.chave]?.dados, erro: resultado[v.chave]?.erro },
+                visual: {
+                  tipo: v.tipo,
+                  titulo: v.titulo,
+                  config: v.config,
+                  dados: resultado[v.chave]?.dados,
+                  erro: resultado[v.chave]?.erro,
+                  onItem: v.config.drills?.length ? (item: Record<string, unknown>) => setTestando({ v, item }) : undefined,
+                },
               }))}
             />
           ) : (
@@ -886,6 +917,18 @@ export function AnalisePage() {
                           <CIcon icon={cilFilter} />
                           {v.config.filtrosVisual?.length > 0 && <span className="montador-contagem">{v.config.filtrosVisual.length}</span>}
                         </button>}
+                        {!semConsulta(v.tipo) && (
+                          <button
+                            type="button"
+                            title="Drills: visuais que abrem a partir deste"
+                            aria-label={`Drills de ${v.titulo}`}
+                            className={v.config.drills?.length ? 'com-filtro' : undefined}
+                            onClick={() => setDrillsDe(v)}
+                          >
+                            <CIcon icon={cilLayers} />
+                            {v.config.drills?.length > 0 && <span className="montador-contagem">{v.config.drills.length}</span>}
+                          </button>
+                        )}
 {v.tipo === 'imagem' && v.config.imagem && (
                           <button type="button" title="Ajustar a altura à imagem" aria-label={`Ajustar ${v.titulo} à proporção da imagem`} onClick={() => ajustarImagem(v)}>
                             <CIcon icon={cilResizeHeight} />
@@ -903,7 +946,14 @@ export function AnalisePage() {
                           <CIcon icon={cilTrash} />
                         </button>
                       </div>
-                      <Visual tipo={v.tipo} titulo={v.titulo} config={v.config} dados={resultado[v.chave]?.dados} erro={resultado[v.chave]?.erro} />
+                      <Visual
+                        tipo={v.tipo}
+                        titulo={v.titulo}
+                        config={v.config}
+                        dados={resultado[v.chave]?.dados}
+                        erro={resultado[v.chave]?.erro}
+                        onItem={v.config.drills?.length ? (item) => setTestando({ v, item }) : undefined}
+                      />
                     </div>
                   ))}
                 </GridLayout>
@@ -948,20 +998,8 @@ export function AnalisePage() {
         <IncluirExistente<ObjetoAnalise>
           destino={{ no: 'na análise', neste: 'nesta análise' }}
           tipos={TIPOS}
-          buscar={async (texto, tipo) => {
-            const r = await api.get('/analises/objetos', { params: { busca: texto, tipo: tipo || undefined, analiseId: id } });
-            return r.data.map((o: any) => ({
-              ...o,
-              origem: String(o.analiseId) === id ? `${o.analiseNome} (esta análise)` : o.analiseNome,
-              detalhe: o.tipo === 'imagem' ? 'Imagem' : o.tipo === 'texto' ? 'Texto' : o.cuboNome,
-            }));
-          }}
-          previa={async (o) => {
-            // Calcula no cubo de origem, sem os filtros do topo desta análise
-            const cuboId = semConsulta(o.tipo) ? cubos[0].id : o.cuboId;
-            const r = await api.post('/analises/dados', { cubos: [cuboId], visuais: [{ cuboId, tipo: o.tipo, titulo: o.titulo, config: o.config, layout: { x: 0, y: 0, w: 6, h: 4 } }] });
-            return { dados: r.data.visuais[0]?.dados, erro: r.data.visuais[0]?.erro };
-          }}
+          buscar={buscarObjetos}
+          previa={previaObjeto}
           extra={(o) =>
             !semConsulta(o.tipo) && !cubosIds.includes(o.cuboId) ? (
               <div className="form-text mt-2">O cubo "{o.cuboNome}" entra também nesta análise. Confira as ligações e os filtros do topo depois de incluir.</div>
@@ -977,6 +1015,62 @@ export function AnalisePage() {
             setIncluindo(false);
             avisar(`"${titulo}" incluído na análise.`);
           }}
+        />
+      )}
+      {drillsDe && (
+        <EditorDrills
+          titulo={drillsDe.titulo}
+          origem={{ tipo: drillsDe.tipo, fonteId: drillsDe.consultaId, config: drillsDe.config }}
+          drills={drillsDe.config.drills ?? []}
+          campoFonte="cuboId"
+          colunasDe={(cuboId) => cubos.find((c) => c.id === cuboId)?.colunas}
+          nomeFonte={(cuboId) => cubos.find((c) => c.id === cuboId)?.nome}
+          podeLigar={ehDesenvolvedor(usuario)}
+          incluir={(escolher, fechar) => (
+            <IncluirExistente<ObjetoAnalise>
+              tituloJanela="Escolha o visual da drill"
+              destino={{ no: 'como drill', neste: 'na drill' }}
+              tipos={TIPOS.filter((t) => (TIPOS_DRILL as string[]).includes(t.tipo))}
+              buscar={async (texto, tipo) => (await buscarObjetos(texto, tipo)).filter((o) => !semConsulta(o.tipo))}
+              previa={previaObjeto}
+              extra={(o) =>
+                !cubosIds.includes(o.cuboId) ? <div className="form-text mt-2">O cubo "{o.cuboNome}" entra também nesta análise, para a drill poder ler os dados dele.</div> : null
+              }
+              onFechar={fechar}
+              onIncluir={(o, titulo) => {
+                if (!cubosIds.includes(o.cuboId)) mudarModelo(setCubosIds, (l) => (l.includes(o.cuboId) ? l : [...l, o.cuboId]));
+                escolher({ tipo: o.tipo as DrillConfig['visual']['tipo'], titulo, fonteId: o.cuboId, config: o.config });
+              }}
+            />
+          )}
+          editar={(dv, aplicar, fechar) => (
+            <EditorVisual
+              inicial={{ chave: 'drill', tipo: dv.tipo, titulo: dv.titulo, consultaId: Number(dv.cuboId), config: dv.config, layout: { x: 0, y: 0, w: 12, h: 10 } }}
+              consultas={consultas}
+              rotuloOrigem="Cubo"
+              novo={false}
+              buscarPrevia={buscarPrevia}
+              alcance="análise"
+              onFechar={fechar}
+              onAplicar={(nv) => aplicar({ tipo: nv.tipo as DrillConfig['visual']['tipo'], titulo: nv.titulo, cuboId: nv.consultaId, config: nv.config })}
+            />
+          )}
+          onFechar={() => setDrillsDe(null)}
+          onAplicar={(lista) => {
+            alterar((a) => a.map((x) => (x.chave === drillsDe.chave ? { ...x, config: { ...x.config, drills: lista } } : x)));
+            setDrillsDe(null);
+            if (lista.length) avisar('Drills aplicadas. Clique num item do visual para testar; salve a análise para gravar.');
+          }}
+        />
+      )}
+      {testando && (
+        <JanelaDrill
+          origem={{ titulo: testando.v.titulo, drills: testando.v.config.drills }}
+          item={testando.item}
+          abrir={async (p) =>
+            (await api.post<RespostaDrill>('/analises/drill', { cubos: cubosIds, filtrosTopo, ligacoes, filtros: valores, visual: corpoVisuais([testando.v])[0], ...p })).data
+          }
+          onFechar={() => setTestando(null)}
         />
       )}
       {filtrando && (

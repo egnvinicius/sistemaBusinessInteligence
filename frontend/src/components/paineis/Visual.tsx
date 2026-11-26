@@ -2,13 +2,13 @@ import { Component, useEffect, useMemo, useRef, useState, type CSSProperties, ty
 import { createPortal } from 'react-dom';
 import { Chart, type ChartConfiguration } from 'chart.js';
 import CIcon from '@coreui/icons-react';
-import { cilArrowBottom, cilArrowTop, cilChartLine, cilFilter, cilList } from '@coreui/icons';
+import { cilArrowBottom, cilArrowTop, cilChartLine, cilFilter, cilLayers, cilList } from '@coreui/icons';
 import { useTema } from '../../contexts/TemaContext';
 import { textoSobre } from '../../lib/cores';
 import { iconeIndicador } from '../../lib/iconesPainel';
 import { descreverFiltros } from '../../lib/filtrosVisual';
 import { aplicarFormato } from '../../lib/formatos';
-import { formatar, formatarCurto, paletaDoTema, rotuloCategoria, rotuloColuna, type Formato, type PaletaGrafico } from '../../lib/graficos';
+import { formatar, formatarCurto, lerPaletaCores, paletaDoTema, rotuloCategoria, rotuloColuna, type Formato, type PaletaGrafico } from '../../lib/graficos';
 
 /* ---------- Tipos compartilhados ---------- */
 
@@ -63,6 +63,11 @@ interface Props extends DefinicaoVisual {
   dados?: DadosVisual;
   erro?: string | null;
   carregando?: boolean;
+  /**
+   * Clique num item (barra, ponto, fatia, linha da tabela) de um visual com drills:
+   * { coluna: valor } do item; vazio = o visual todo (indicador ou botão do cabeçalho)
+   */
+  onItem?: (item: Record<string, unknown>) => void;
 }
 
 /** Um visual do painel: indicador, gráfico ou tabela, com estados de carga e erro. */
@@ -272,7 +277,7 @@ function comRotulosCalculados(config: Record<string, any>) {
   return { ...config, rotulos: { ...Object.fromEntries(calc.map((x) => [x.nome, x.rotulo])), ...(config.rotulos ?? {}) } };
 }
 
-function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carregando }: Props) {
+function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carregando, onItem }: Props) {
   const config = useMemo(() => comRotulosCalculados(configOriginal), [configOriginal]);
   const { tema } = useTema();
   const paleta = paletaDoTema(tema);
@@ -280,9 +285,21 @@ function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carreg
   const formato = (config.formato ?? 'numero') as Formato;
   const temGrafico = tipo === 'barra' || tipo === 'linha' || tipo === 'pizza';
   const vazio = dados && estaVazio(tipo, dados);
+  // Drills: o clique num item abre a janela da drill filtrada por ele
+  const comDrill = !!onItem && (config.drills?.length ?? 0) > 0 && !!dados && !vazio;
+  const nomesDrills = comDrill ? (config.drills as { visual: { titulo: string } }[]).map((d) => d.visual.titulo).join(', ') : '';
+  const clicarIndice = (i: number) => {
+    if (!onItem || !dados) return;
+    if (tipo === 'pizza') {
+      const f = (dados as DadosPizza).fatias;
+      // "Outros" junta várias categorias: não dá para filtrar por ela
+      if (f[i]?.nome === 'Outros' && i === f.length - 1 && f.length >= (config.limite ?? 6)) return;
+      onItem({ [config.categoria]: f[i]?.nome });
+    } else onItem({ [config.categoria]: (dados as DadosSeries).categorias[i] });
+  };
 
   return (
-    <section className={`visual visual--${tipo}`} aria-label={titulo}>
+    <section className={`visual visual--${tipo}${comDrill ? ' visual--drill' : ''}`} aria-label={titulo}>
       <header className="visual-cabeca">
         <h2
           className="visual-titulo"
@@ -296,6 +313,17 @@ function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carreg
             <CIcon icon={cilFilter} size="sm" />
             <span className="visually-hidden">Filtrado: {descreverFiltros(config.filtrosVisual, config.rotulos)}</span>
           </span>
+        )}
+        {comDrill && (
+          <button
+            type="button"
+            className="visual-alternar visual-drill-botao"
+            onClick={() => onItem!({})}
+            title={`Drill: ${nomesDrills}. ${tipo === 'kpi' ? 'Clique no número' : tipo === 'tabela' ? 'Clique numa linha' : 'Clique num item'} para abrir filtrado por ele, ou aqui para abrir sem o filtro do item.`}
+          >
+            <CIcon icon={cilLayers} />
+            <span className="visually-hidden">Abrir drill ({nomesDrills})</span>
+          </button>
         )}
         {temGrafico && dados && !vazio && (
           <button
@@ -318,13 +346,26 @@ function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carreg
         ) : vazio ? (
           <div className="visual-estado">Nenhum dado para os filtros escolhidos.</div>
         ) : tipo === 'kpi' ? (
-          <Kpi d={dados as DadosKpi} formato={formato} config={config} tema={tema} />
+          comDrill ? (
+            <button type="button" className="kpi-drill" onClick={() => onItem!({})} title={`Abrir drill: ${nomesDrills}`}>
+              <Kpi d={dados as DadosKpi} formato={formato} config={config} tema={tema} />
+            </button>
+          ) : (
+            <Kpi d={dados as DadosKpi} formato={formato} config={config} tema={tema} />
+          )
         ) : tipo === 'tabela' ? (
-          <Tabela d={dados as DadosTabela} formato={formato} rotulos={config.rotulos} formatos={config.formatos} tipoTotal={config.totais} />
+          <Tabela
+            d={dados as DadosTabela}
+            formato={formato}
+            rotulos={config.rotulos}
+            formatos={config.formatos}
+            tipoTotal={config.totais}
+            aoClicarLinha={comDrill ? (l) => onItem!(Object.fromEntries((dados as DadosTabela).colunas.map((c, j) => [c.nome, l[j]]))) : undefined}
+          />
         ) : verTabela ? (
           <TabelaDoGrafico tipo={tipo} d={dados} formato={formato} config={config} />
         ) : (
-          <Grafico tipo={tipo as "barra" | "linha" | "pizza"} config={config} d={dados} paleta={paleta} formato={formato} />
+          <Grafico tipo={tipo as "barra" | "linha" | "pizza"} config={config} d={dados} paleta={paleta} formato={formato} aoClicar={comDrill ? clicarIndice : undefined} />
         )}
       </div>
       {dados && (dados.aviso || (tipo === 'barra' && (dados as DadosSeries).omitidas > 0)) && (
@@ -412,22 +453,39 @@ function Grafico({
   d,
   paleta,
   formato,
+  aoClicar,
 }: {
   tipo: 'barra' | 'linha' | 'pizza';
   config: Record<string, any>;
   d: DadosVisual;
   paleta: PaletaGrafico;
   formato: Formato;
+  /** Clique numa barra, ponto ou fatia (índice da categoria) */
+  aoClicar?: (indice: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const grafico = useRef<Chart | null>(null);
+  const clique = useRef(aoClicar);
+  clique.current = aoClicar;
 
   const cfg = useMemo(() => montarConfig(tipo, config, d, paleta, formato), [tipo, config, d, paleta, formato]);
 
   useEffect(() => {
     if (!canvas.current) return;
     grafico.current?.destroy();
-    grafico.current = new Chart(canvas.current, cfg);
+    const el = canvas.current;
+    grafico.current = new Chart(el, {
+      ...cfg,
+      options: {
+        ...cfg.options,
+        onClick: (_e, itens) => {
+          if (itens.length && clique.current) clique.current(itens[0].index);
+        },
+        onHover: (_e, itens) => {
+          el.style.cursor = itens.length && clique.current ? 'pointer' : '';
+        },
+      },
+    } as ChartConfiguration);
     return () => {
       grafico.current?.destroy();
       grafico.current = null;
@@ -453,6 +511,9 @@ function montarConfig(
   p: PaletaGrafico,
   formato: Formato,
 ): ChartConfiguration {
+  // Cores informadas no visual (HEX separados por "|"), repetidas do começo quando acabam
+  const informadas = lerPaletaCores(config.paletaCores);
+  const corDaVez = (i: number) => (informadas.length ? informadas[i % informadas.length] : p.series[i % p.series.length]);
   const fonte = { family: "'IBM Plex Sans', system-ui, sans-serif", size: 12 };
   const tooltip = {
     backgroundColor: p.superficie,
@@ -477,7 +538,7 @@ function montarConfig(
         datasets: [
           {
             data: pz.fatias.map((f) => f.valor),
-            backgroundColor: pz.fatias.map((_, i) => p.series[i % p.series.length]),
+            backgroundColor: pz.fatias.map((_, i) => corDaVez(i)),
             borderColor: p.superficie,
             borderWidth: 2,
             hoverOffset: 4,
@@ -504,8 +565,8 @@ function montarConfig(
               generateLabels: (chart) =>
                 pz.fatias.map((f, i) => ({
                   text: `${rotuloCat(config, f.nome)}  ${formatar((f.valor / total) * 100, 'percentual')}`,
-                  fillStyle: p.series[i % p.series.length],
-                  strokeStyle: p.series[i % p.series.length],
+                  fillStyle: corDaVez(i),
+                  strokeStyle: corDaVez(i),
                   fontColor: p.texto,
                   hidden: !chart.getDataVisibility(i),
                   index: i,
@@ -560,13 +621,17 @@ function montarConfig(
     data: {
       labels: s.categorias.map((c) => rotuloCat(config, c)),
       datasets: s.series.map((serie, i) => {
-        const cor = config.cores?.[serie.nome] ?? p.series[i % p.series.length];
+        // Cor própria da série > cores informadas (por série) > cores do tema
+        const cor = config.cores?.[serie.nome] ?? corDaVez(i);
+        // Uma série só de barras, sem cor própria: as cores informadas valem barra a barra
+        const porBarra = tipo === 'barra' && !varias && informadas.length > 0 && !config.cores?.[serie.nome];
+        const corBarra = porBarra ? s.categorias.map((_, k) => informadas[k % informadas.length]) : cor;
         return tipo === 'barra'
           ? {
               label: config.rotulos?.[serie.nome]?.trim() || rotuloColuna(serie.nome),
               data: serie.valores,
-              backgroundColor: cor,
-              hoverBackgroundColor: cor,
+              backgroundColor: corBarra,
+              hoverBackgroundColor: corBarra,
               borderRadius: empilhado ? 0 : 4,
               borderSkipped: 'start' as const,
               borderColor: p.superficie,
@@ -647,6 +712,7 @@ function Tabela({
   rotulos,
   formatos,
   tipoTotal,
+  aoClicarLinha,
 }: {
   d: DadosTabela;
   formato: Formato;
@@ -654,6 +720,8 @@ function Tabela({
   formatos?: Record<string, string>;
   /** Tipo de cada total (soma, média…), da configuração */
   tipoTotal?: Record<string, string>;
+  /** Clique numa linha (drill) */
+  aoClicarLinha?: (linha: unknown[]) => void;
 }) {
   const [ordem, setOrdem] = useState<Ordem>(null);
 
@@ -710,7 +778,13 @@ function Tabela({
             const l = d.linhas[i];
             const e = d.estilos?.[i];
             return (
-              <tr key={i} className={e?.linha?.piscar ? 'destaque-piscar' : undefined} style={estiloCss(e?.linha)} title={e?.linha?.legenda}>
+              <tr
+                key={i}
+                className={[e?.linha?.piscar ? 'destaque-piscar' : '', aoClicarLinha ? 'linha-drill' : ''].filter(Boolean).join(' ') || undefined}
+                style={estiloCss(e?.linha)}
+                title={e?.linha?.legenda ?? (aoClicarLinha ? 'Clique para abrir a drill desta linha' : undefined)}
+                onClick={aoClicarLinha ? () => (window.getSelection()?.toString() ? undefined : aoClicarLinha(l)) : undefined}
+              >
                 {d.marcador && (
                   <td className="tabela-marcador">
                     {e?.marcador && (

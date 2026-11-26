@@ -24,7 +24,7 @@ import {
   CSpinner,
 } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
-import { cilBarChart, cilChartLine, cilChartPie, cilCopy, cilFilter, cilImage, cilMove, cilPencil, cilPlus, cilResizeHeight, cilSave, cilSpeedometer, cilText, cilTrash, cilViewColumn } from '@coreui/icons';
+import { cilBarChart, cilChartLine, cilChartPie, cilCopy, cilFilter, cilImage, cilLayers, cilMove, cilPencil, cilPlus, cilResizeHeight, cilSave, cilSpeedometer, cilText, cilTrash, cilViewColumn } from '@coreui/icons';
 import { SeletorImagem } from '../../components/paineis/SeletorImagem';
 import { api, mensagemDeErro } from '../../api/client';
 import { SeletorMultiplo } from '../../components/SeletorMultiplo';
@@ -37,13 +37,14 @@ import { ehDesenvolvedor } from '../../types';
 import { EditorFiltrosVisual } from '../../components/paineis/EditorFiltrosVisual';
 import { EditorCalculadas, semReferencias, useCalculadas } from '../../components/paineis/ColunasCalculadas';
 import { IncluirExistente, type ObjetoExistente } from '../../components/paineis/IncluirExistente';
+import { EditorDrills, JanelaDrill, TIPOS_DRILL, type DrillConfig, type RespostaDrill } from '../../components/paineis/Drills';
 import { SeletorFormato } from '../../components/paineis/SeletorFormato';
 import { alturaParaImagem } from '../../lib/ajusteImagem';
 import { aplicarComCalculadas, calculadasDaOrigem, unificarCalculadas, usosDaCalculada } from '../../lib/calculadasCompartilhadas';
 import { ICONES_INDICADOR } from '../../lib/iconesPainel';
 import { useAvisos } from '../../contexts/AvisosContext';
 import { useTituloPagina } from '../../contexts/AparenciaContext';
-import { NOMES_AGREGACAO, NOMES_FORMATO, paletaDoTema } from '../../lib/graficos';
+import { NOMES_AGREGACAO, NOMES_FORMATO, lerPaletaCores, paletaDoTema } from '../../lib/graficos';
 
 
 interface ColunaConsulta {
@@ -122,6 +123,9 @@ export function MontarPainelPage() {
   const [editando, setEditando] = useState<VisualMontagem | null>(null);
   const [filtrando, setFiltrando] = useState<VisualMontagem | null>(null);
   const [incluindo, setIncluindo] = useState(false);
+  /** Visual cujas drills estão sendo configuradas / testadas */
+  const [drillsDe, setDrillsDe] = useState<VisualMontagem | null>(null);
+  const [testando, setTestando] = useState<{ v: VisualMontagem; item: Record<string, unknown> } | null>(null);
   useTituloPagina(painel ? `Montar: ${painel.nome}` : null);
   const [levarFiltros, setLevarFiltros] = useState(true);
   const { usuario } = useAuth();
@@ -190,6 +194,7 @@ export function MontarPainelPage() {
       ? [
           { rotulo: `Editar "${v.titulo}"`, icone: cilPencil, acao: () => setEditando(v) },
           ...(!semConsulta(v.tipo) ? [{ rotulo: 'Filtros do visual', icone: cilFilter, acao: () => setFiltrando(v) }] : []),
+          ...(!semConsulta(v.tipo) ? [{ rotulo: `Drills${v.config.drills?.length ? ` (${v.config.drills.length})` : ''}…`, icone: cilLayers, acao: () => setDrillsDe(v) }] : []),
           ...(v.tipo === 'imagem' && v.config.imagem ? [{ rotulo: 'Ajustar a altura à imagem', icone: cilResizeHeight, acao: () => ajustarImagem(v) }] : []),
           { rotulo: 'Duplicar', icone: cilCopy, acao: () => duplicar(v) },
           { rotulo: 'Remover', icone: cilTrash, perigo: true, acao: () => remover(v) },
@@ -266,6 +271,25 @@ export function MontarPainelPage() {
   }
 
   const fundo = visuais.reduce((m, v) => Math.max(m, v.layout.y + v.layout.h), 0);
+
+  /** Busca e prévia dos visuais de outros painéis (Incluir existente e drills) */
+  const buscarObjetos = async (busca: string, tipo: TipoVisual | ''): Promise<ObjetoPainel[]> => {
+    const r = await api.get('/paineis/montagem/objetos', { params: { busca, tipo: tipo || undefined, painelId: painel.id } });
+    return r.data.map((o: any) => ({
+      ...o,
+      origem: o.painelId === painel.id ? `${o.painelNome} (este painel)` : o.painelNome,
+      detalhe: semConsulta(o.tipo) ? o.local : [o.local, o.consultaNome].filter(Boolean).join(' · '),
+    }));
+  };
+  const previaObjeto = async (o: ObjetoPainel, comFiltrosDele: boolean) => {
+    const ids = [...new Set([...filtrosIds, ...(comFiltrosDele ? o.filtros.map((x) => x.id) : [])])];
+    const r = await api.post('/paineis/montagem/previa', {
+      visual: { tipo: o.tipo, titulo: o.titulo, consultaId: o.consultaId, config: o.config, layout: { x: 0, y: 0, w: 6, h: 4 } },
+      filtrosIds: ids,
+      painelId: o.painelId,
+    });
+    return { dados: r.data.dados as DadosVisual | undefined, erro: r.data.erro as string | undefined };
+  };
 
   if (painel.analiseId) {
     return (
@@ -425,6 +449,18 @@ export function MontarPainelPage() {
                         {v.config.filtrosVisual?.length > 0 && <span className="montador-contagem">{v.config.filtrosVisual.length}</span>}
                       </button>
                     )}
+                    {!semConsulta(v.tipo) && (
+                      <button
+                        type="button"
+                        title="Drills: visuais que abrem a partir deste"
+                        aria-label={`Drills de ${v.titulo}`}
+                        className={v.config.drills?.length ? 'com-filtro' : undefined}
+                        onClick={() => setDrillsDe(v)}
+                      >
+                        <CIcon icon={cilLayers} />
+                        {v.config.drills?.length > 0 && <span className="montador-contagem">{v.config.drills.length}</span>}
+                      </button>
+                    )}
 {v.tipo === 'imagem' && v.config.imagem && (
                       <button type="button" title="Ajustar a altura à imagem" aria-label={`Ajustar ${v.titulo} à proporção da imagem`} onClick={() => ajustarImagem(v)}>
                         <CIcon icon={cilResizeHeight} />
@@ -442,7 +478,14 @@ export function MontarPainelPage() {
                       <CIcon icon={cilTrash} />
                     </button>
                   </div>
-                  <Visual tipo={v.tipo} titulo={v.titulo} config={v.config} dados={previas[v.chave]?.dados} erro={previas[v.chave]?.erro} />
+                  <Visual
+                    tipo={v.tipo}
+                    titulo={v.titulo}
+                    config={v.config}
+                    dados={previas[v.chave]?.dados}
+                    erro={previas[v.chave]?.erro}
+                    onItem={v.config.drills?.length ? (item) => setTestando({ v, item }) : undefined}
+                  />
                 </div>
               ))}
             </GridLayout>
@@ -461,27 +504,70 @@ export function MontarPainelPage() {
         </>
       )}
 
+      {drillsDe && (
+        <EditorDrills
+          titulo={drillsDe.titulo}
+          origem={{ tipo: drillsDe.tipo, fonteId: drillsDe.consultaId, config: drillsDe.config }}
+          drills={drillsDe.config.drills ?? []}
+          campoFonte="consultaId"
+          colunasDe={(id) => consultas.find((c) => c.id === id)?.colunas}
+          nomeFonte={(id) => consultas.find((c) => c.id === id)?.nome}
+          podeLigar={ehDesenvolvedor(usuario)}
+          incluir={(escolher, fechar) => (
+            <IncluirExistente<ObjetoPainel>
+              tituloJanela="Escolha o visual da drill"
+              destino={{ no: 'como drill', neste: 'na drill' }}
+              tipos={TIPOS.filter((t) => (TIPOS_DRILL as string[]).includes(t.tipo))}
+              buscar={async (busca, tipo) => (await buscarObjetos(busca, tipo)).filter((o) => !semConsulta(o.tipo))}
+              previa={(o) => previaObjeto(o, false)}
+              onFechar={fechar}
+              onIncluir={(o, titulo) => escolher({ tipo: o.tipo as DrillConfig['visual']['tipo'], titulo, fonteId: o.consultaId, config: o.config })}
+            />
+          )}
+          editar={(dv, aplicar, fechar) => (
+            <EditorVisual
+              painelId={painel.id}
+              inicial={{ chave: 'drill', tipo: dv.tipo, titulo: dv.titulo, consultaId: Number(dv.consultaId), config: dv.config, layout: { x: 0, y: 0, w: 12, h: 10 } }}
+              consultas={consultas}
+              filtrosIds={filtrosIds}
+              novo={false}
+              onFechar={fechar}
+              onAplicar={(nv) => aplicar({ tipo: nv.tipo as DrillConfig['visual']['tipo'], titulo: nv.titulo, consultaId: nv.consultaId, config: nv.config })}
+            />
+          )}
+          onFechar={() => setDrillsDe(null)}
+          onAplicar={(lista) => {
+            alterar((a) => a.map((x) => (x.chave === drillsDe.chave ? { ...x, config: { ...x.config, drills: lista } } : x)));
+            setDrillsDe(null);
+            if (lista.length) avisar('Drills aplicadas. Clique num item do visual para testar; salve o painel para gravar.');
+          }}
+        />
+      )}
+
+      {testando && (
+        <JanelaDrill
+          origem={{ titulo: testando.v.titulo, drills: testando.v.config.drills }}
+          item={testando.item}
+          abrir={async (p) =>
+            (
+              await api.post<RespostaDrill>('/paineis/montagem/drill', {
+                ...p,
+                visual: { tipo: testando.v.tipo, titulo: testando.v.titulo || 'Visual', consultaId: testando.v.consultaId, config: testando.v.config, layout: testando.v.layout },
+                filtrosIds,
+                painelId: painel.id,
+              })
+            ).data
+          }
+          onFechar={() => setTestando(null)}
+        />
+      )}
+
       {incluindo && (
         <IncluirExistente<ObjetoPainel>
           destino={{ no: 'no painel', neste: 'neste painel' }}
           tipos={TIPOS}
-          buscar={async (busca, tipo) => {
-            const r = await api.get('/paineis/montagem/objetos', { params: { busca, tipo: tipo || undefined, painelId: painel.id } });
-            return r.data.map((o: any) => ({
-              ...o,
-              origem: o.painelId === painel.id ? `${o.painelNome} (este painel)` : o.painelNome,
-              detalhe: semConsulta(o.tipo) ? o.local : [o.local, o.consultaNome].filter(Boolean).join(' · '),
-            }));
-          }}
-          previa={async (o) => {
-            const ids = [...new Set([...filtrosIds, ...(levarFiltros ? o.filtros.map((x) => x.id) : [])])];
-            const r = await api.post('/paineis/montagem/previa', {
-              visual: { tipo: o.tipo, titulo: o.titulo, consultaId: o.consultaId, config: o.config, layout: { x: 0, y: 0, w: 6, h: 4 } },
-              filtrosIds: ids,
-              painelId: o.painelId,
-            });
-            return { dados: r.data.dados, erro: r.data.erro };
-          }}
+          buscar={buscarObjetos}
+          previa={(o) => previaObjeto(o, levarFiltros)}
           extra={(o) => {
             const faltam = o.filtros.filter((x) => !filtrosIds.includes(x.id));
             if (!faltam.length) return null;
@@ -628,6 +714,50 @@ export function EditorVisual({
       else delete fm[coluna];
       return { ...x, config: { ...x.config, formatos: fm } };
     });
+  /** Cores do gráfico em HEX separadas por "|", com amostras e aviso de código inválido */
+  const campoCores = () => {
+    const texto: string = c.paletaCores ?? '';
+    const partes = texto.split(/[|;,\s]+/).map((x) => x.trim()).filter(Boolean);
+    const validas = lerPaletaCores(texto);
+    const invalidas = partes.filter((x) => !/^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(x));
+    const explica =
+      v.tipo === 'pizza'
+        ? 'uma cor por fatia'
+        : v.tipo === 'linha'
+          ? 'uma cor por linha (série)'
+          : (c.medidas ?? []).length > 1
+            ? 'uma cor por série'
+            : 'uma cor por barra';
+    return (
+      <div className="mb-3">
+        <CFormLabel htmlFor="m-paleta">Cores do gráfico (opcional)</CFormLabel>
+        <CFormInput
+          id="m-paleta"
+          className="font-monospace"
+          placeholder="#24248a|#248a38|#838a24"
+          maxLength={600}
+          spellCheck={false}
+          value={texto}
+          invalid={invalidas.length > 0}
+          aria-describedby="m-paleta-ajuda"
+          onChange={(e) => setC('paletaCores', e.target.value || null)}
+        />
+        {validas.length > 0 && (
+          <div className="amostras-paleta" aria-hidden="true">
+            {validas.map((cor, i) => (
+              <span key={i} style={{ background: cor }} title={cor} />
+            ))}
+          </div>
+        )}
+        <div id="m-paleta-ajuda" className={invalidas.length ? 'invalid-feedback d-block' : 'form-text'}>
+          {invalidas.length
+            ? `Código inválido: ${invalidas.join(', ')}. Use o formato #24248a.`
+            : `Códigos HEX separados por "|": ${explica}, na ordem. Quando as cores acabam, elas se repetem do começo. Em branco, vale a paleta do tema.`}
+        </div>
+      </div>
+    );
+  };
+
   /** Seletor de formato com rótulo, para um campo só (categoria, valor do indicador…) */
   const formatoDoCampo = (id: string, rotulo: string, coluna: string | null | undefined) =>
     coluna ? (
@@ -663,7 +793,7 @@ export function EditorVisual({
     if (tipo === v.tipo) return;
     const t = TIPOS.find((x) => x.tipo === tipo)!;
     setPrevia({});
-    setV((x) => ({ ...x, tipo, config: { ...configPadrao(tipo, consulta), filtrosVisual: x.config.filtrosVisual ?? [], calculadas: x.config.calculadas ?? [], observacao: x.config.observacao ?? null, tituloCor: x.config.tituloCor ?? null, tituloTamanho: x.config.tituloTamanho ?? null }, layout: novo ? { ...x.layout, ...t.tamanho } : x.layout }));
+    setV((x) => ({ ...x, tipo, config: { ...configPadrao(tipo, consulta), filtrosVisual: x.config.filtrosVisual ?? [], calculadas: x.config.calculadas ?? [], observacao: x.config.observacao ?? null, drills: x.config.drills ?? [], tituloCor: x.config.tituloCor ?? null, tituloTamanho: x.config.tituloTamanho ?? null }, layout: novo ? { ...x.layout, ...t.tamanho } : x.layout }));
   };
 
   const aplicar = () => {
@@ -705,7 +835,9 @@ export function EditorVisual({
           <span className="colunas-tabela-cab">Cor</span>
           {valores.map((x) => {
             const marcada = medidasSel.includes(x.nome);
-            const corPadrao = paleta.series[Math.max(0, medidasSel.indexOf(x.nome)) % paleta.series.length];
+            const informadas = lerPaletaCores(c.paletaCores);
+            const pos = Math.max(0, medidasSel.indexOf(x.nome));
+            const corPadrao = informadas.length ? informadas[pos % informadas.length] : paleta.series[pos % paleta.series.length];
             return (
               <div key={x.nome} className="colunas-tabela-linha">
                 <CFormCheck
@@ -996,7 +1128,7 @@ export function EditorVisual({
                 onChange={(e) => {
                   const nova = consultas.find((x) => x.id === Number(e.target.value));
                   setPrevia({});
-                  setV((x) => ({ ...x, consultaId: Number(e.target.value), config: { ...configPadrao(x.tipo, nova), observacao: x.config.observacao ?? null, calculadas: calculadasDaOrigem(outros, Number(e.target.value)) } }));
+                  setV((x) => ({ ...x, consultaId: Number(e.target.value), config: { ...configPadrao(x.tipo, nova), observacao: x.config.observacao ?? null, drills: x.config.drills ?? [], calculadas: calculadasDaOrigem(outros, Number(e.target.value)) } }));
                 }}
               >
                 {consultas.map((x) => (
@@ -1069,6 +1201,7 @@ export function EditorVisual({
                 {selColuna('m-cat', v.tipo === 'linha' ? 'Eixo horizontal (período ou categoria)' : 'Categoria', 'categoria', colunas)}
                 {formatoDoCampo('m-cat-formato', v.tipo === 'linha' ? 'Formato do eixo horizontal' : 'Formato da categoria', c.categoria)}
                 {medidasMultiplas}
+                {campoCores()}
                 {agregacaoFormato}
                 {v.tipo === 'barra' && (
                   <>
@@ -1106,6 +1239,7 @@ export function EditorVisual({
               <>
                 {selColuna('m-cat', 'Categoria (fatias)', 'categoria', colunas)}
                 {formatoDoCampo('m-cat-formato', 'Formato da categoria', c.categoria)}
+                {campoCores()}
                 {selColuna('m-medida', 'Valor', 'medida', c.agregacao === 'contagem' ? valoresContagem : valores)}
                 {agregacaoFormato}
                 {formatoDoCampo('m-valor-formato', 'Formato próprio do valor (opcional)', c.medida)}

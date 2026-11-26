@@ -7,6 +7,7 @@ import { cilBan, cilBarChart, cilPencil } from '@coreui/icons';
 import { api, AUTOMATICO, mensagemDeErro } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import type { ValoresFiltros } from '../components/paineis/BarraFiltros';
+import type { RespostaDrill } from '../components/paineis/Drills';
 import { TelaPainel, type DefinicaoTela } from '../components/paineis/TelaPainel';
 import type { DadosVisual } from '../components/paineis/Visual';
 import { ehAdmin, type PainelDetalhe } from '../types';
@@ -84,6 +85,7 @@ export function PainelPage() {
       descricao={painel.descricao}
       def={def}
       carregarDados={carregarDados}
+      abrirDrill={async (visualId, pedido) => (await api.post<RespostaDrill>(`/paineis/${id}/drill`, { visualId, ...pedido })).data}
       menu={
         deAnalise
           ? def.analiseDoUsuario

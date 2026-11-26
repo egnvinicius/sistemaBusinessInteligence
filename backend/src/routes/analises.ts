@@ -7,7 +7,10 @@ import { registrarAuditoria } from '../lib/auditoria.js';
 import { ehDuplicado, lerId, validar } from '../lib/http.js';
 import { ehExpressao } from '../paineis/expressoes.js';
 import { ErroIa, erroParaCliente, montarComIa, textoDoLog } from '../paineis/ia.js';
-import { conferirColunas, visualSchema } from '../paineis/visuais.js';
+import { conferirColunas, todasAsDrills, visualSchema, type Drill } from '../paineis/visuais.js';
+import { expressoesDoConfig } from '../paineis/expressoes.js';
+import { acharDrill, condicoesDaDrill, ligacoesNovas, pedidoDrillSchema, type PedidoDrill } from '../paineis/drills.js';
+import { respostaDrill } from './paineis.js';
 import { colunasDaAcao } from '../paineis/cuboTabela.js';
 import { carregarCubos, colunasDoCubo, cubosVisiveis, type CuboLinha } from '../paineis/cubos.js';
 import {
@@ -80,7 +83,7 @@ async function paineisDoCubo(usuarioId: number, c: CuboLinha): Promise<PainelRef
       const doPainel = visuais.filter((v) => v.painel_id === p.id);
       const servem = doPainel.filter((v) => {
         if (!c.tabela && v.consulta_id !== c.consulta_id) return false;
-        const cfg = { ...v.config, filtrosVisual: semExec(v.config?.filtrosVisual), destaques: semExec(v.config?.destaques) };
+        const cfg = { ...v.config, filtrosVisual: semExec(v.config?.filtrosVisual), destaques: semExec(v.config?.destaques), drills: [] };
         const r = visualSchema.safeParse({ tipo: v.tipo, titulo: v.titulo, consultaId: c.consulta_id, config: cfg, layout: v.layout });
         return r.success && !conferirColunas(r.data, c.colunas);
       });
@@ -92,7 +95,8 @@ async function paineisDoCubo(usuarioId: number, c: CuboLinha): Promise<PainelRef
         visuais: servem.map((v) => ({
           tipo: v.tipo,
           titulo: v.titulo,
-          config: { ...v.config, filtrosVisual: semExec(v.config?.filtrosVisual), destaques: semExec(v.config?.destaques) },
+          // As drills dos painéis leem consultas, não cubos: ficam de fora
+          config: { ...v.config, filtrosVisual: semExec(v.config?.filtrosVisual), destaques: semExec(v.config?.destaques), drills: [] },
           layout: v.layout,
         })),
         foraDoCubo: doPainel.length - servem.length,
@@ -118,14 +122,65 @@ function validarVisuais(brutos: unknown[], cubos: Map<number, CuboLinha>, princi
     const r = visualSchema.safeParse({ ...bruto, consultaId: c.consulta_id });
     if (!r.success) return { erro: r.error.issues[0].message };
     const cfg = r.data.config as any;
-    if ([...(cfg.filtrosVisual ?? []), ...(cfg.destaques ?? [])].some((f: any) => ehExpressao(f?.valor))) {
+    if (expressoesDoConfig(cfg).length) {
       return { erro: `"${r.data.titulo}": valores com exec= não são permitidos nas análises.` };
     }
-    const problema = conferirColunas(r.data, c.colunas);
+    const problema = conferirColunas(r.data, c.colunas) ?? problemaNasDrills(r.data.titulo, cfg, cuboId, cubos);
     if (problema) return { erro: problema };
     visuais.push({ ...r.data, cuboId });
   }
   return { visuais };
+}
+
+/** Drills de um visual da análise: cubo da própria análise, colunas e ligações existentes. */
+function problemaNasDrills(titulo: string, config: any, cuboOrigem: number, cubos: Map<number, CuboLinha>, nivel = 1): string | null {
+  for (const d of (config?.drills ?? []) as Drill[]) {
+    const c = d.visual.cuboId ? cubos.get(d.visual.cuboId) : undefined;
+    if (!c) return `"${titulo}": o cubo da drill "${d.visual.titulo}" não está na análise. Inclua o cubo antes.`;
+    const problema = conferirColunas({ ...d.visual, consultaId: c.consulta_id ?? 0, layout: { x: 0, y: 0, w: 1, h: 1 } } as any, c.colunas);
+    if (problema) return `Drill de "${titulo}": ${problema}`;
+    for (const l of d.ligacoes) {
+      if (!cubos.get(cuboOrigem)?.colunas.some((x) => x.nome === l.de)) return `"${titulo}": a ligação da drill "${d.visual.titulo}" usa a coluna "${l.de}", que não existe na origem.`;
+      if (!c.colunas.some((x) => x.nome === l.para)) return `"${titulo}": a ligação da drill "${d.visual.titulo}" usa a coluna "${l.para}", que não existe na drill.`;
+    }
+    const interno = problemaNasDrills(d.visual.titulo, d.visual.config, c.id, cubos, nivel + 1);
+    if (interno) return interno;
+  }
+  return null;
+}
+
+/** Ligações manuais de drill: só o Desenvolvedor cria; os outros perfis mantêm ou copiam as já salvas. */
+async function ligacoesSemPermissao(perfil: string, visuais: { config: any }[]) {
+  if (perfil === 'desenvolvedor' || !visuais.some((v) => todasAsDrills(v.config).some((d) => d.ligacoes.length))) return false;
+  const { rows } = await query(
+    `SELECT x.v->'config' AS config FROM analises a, jsonb_array_elements(a.visuais) AS x(v) WHERE (x.v->'config')::text LIKE '%"ligacoes": [{%'
+     UNION ALL SELECT config FROM painel_visuais WHERE config::text LIKE '%"ligacoes": [{%'`,
+  );
+  return ligacoesNovas(visuais.map((v) => v.config), rows.map((r) => r.config));
+}
+
+/**
+ * Abre a drill de um visual de análise: o visual da drill é calculado com os filtros do topo
+ * (que chegam pelas ligações entre cubos, como nos outros visuais) e as condições do item.
+ */
+export async function drillDaAnalise(a: { cubos: number[]; filtrosTopo: unknown; ligacoes: unknown }, bruto: any, pedido: PedidoDrill, usuarioId?: number) {
+  if (!bruto) return { status: 404, erro: 'Visual não encontrado. Recarregue a página.' };
+  const { cubos, faltando } = await carregarCubos(a.cubos, usuarioId);
+  if (faltando) return { status: 403, erro: 'Um dos cubos desta análise não existe mais, está inativo ou não está liberado.' };
+  const v = validarVisuais([bruto], cubos, a.cubos[0]);
+  if (v.erro) return { status: 400, erro: v.erro };
+  const topo = v.visuais![0];
+  const achada = acharDrill(topo.config, topo.cuboId, pedido.caminho, (d) => d.visual.cuboId);
+  if (!achada) return { status: 404, erro: 'Drill não encontrada. Recarregue a página: a análise pode ter mudado.' };
+  const { drill, origem, fonteDestino } = achada;
+  const destino = cubos.get(fonteDestino)!;
+  const { conds, semLigacao } = condicoesDaDrill(drill, pedido, cubos.get(origem.fonte)?.colunas ?? [], destino.colunas, typeof origem.config?.categoria === 'string' ? origem.config.categoria : null);
+  const semFiltros = pedido.semFiltros || !drill.manterFiltros;
+  const filtrosTopo = semFiltros ? [] : z.array(filtroTopoSchema).catch([]).parse(a.filtrosTopo);
+  const ligacoes = ligacoesSchema.catch({ manuais: [], desligadas: [] }).parse(a.ligacoes);
+  const visual = { ...drill.visual, consultaId: destino.consulta_id ?? 0, cuboId: destino.id, layout: { x: 0, y: 0, w: 1, h: 1 }, extras: conds } as VisualDaAnalise;
+  const [r] = await calcularAnalise(cubos, [visual], filtrosTopo, ligacoes, semFiltros ? {} : pedido.filtros);
+  return { resposta: respostaDrill(drill, r, conds, semFiltros, semLigacao) };
 }
 
 /** Cubos de uma análise que o usuário pode usar, com o modelo conferido. */
@@ -237,6 +292,19 @@ export async function rotasAnalises(app: FastifyInstance) {
     const v = validarVisuais(d.visuais, m.cubos!, m.principal!);
     if (v.erro) return reply.code(400).send({ erro: v.erro });
     return { visuais: await calcularAnalise(m.cubos!, v.visuais!, d.filtrosTopo, d.ligacoes, d.filtros) };
+  });
+
+  /** Drill na análise em edição (definição vinda da tela) */
+  app.post('/drill', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const d = validar(modeloSchema.merge(pedidoDrillSchema).extend({ visual: z.unknown() }), comCuboUnico(request.body), reply);
+    if (!d) return;
+    const m = await abrirModelo(request.user.sub, d);
+    if (m.erro) return reply.code(m.status!).send({ erro: m.erro });
+    if (await ligacoesSemPermissao(request.user.perfil, [{ config: (d.visual as any)?.config }])) {
+      return reply.code(403).send({ erro: 'Ligações manuais de drill só podem ser criadas ou alteradas por um Desenvolvedor.' });
+    }
+    const r = await drillDaAnalise(d, d.visual, d, request.user.sub);
+    return 'erro' in r ? reply.code(r.status!).send({ erro: r.erro }) : r.resposta;
   });
 
   /* ---------- IA ---------- */
@@ -426,6 +494,18 @@ export async function rotasAnalises(app: FastifyInstance) {
     }
   });
 
+  /** Drill de uma análise salva (tela Visualizar) */
+  app.post('/:id/drill', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const id = lerId(request.params, reply);
+    if (!id) return;
+    const d = validar(pedidoDrillSchema.extend({ visualId: z.number().int().min(0) }), request.body, reply);
+    if (!d) return;
+    const a = await carregarAnalise(id, request.user.perfil === 'desenvolvedor' ? undefined : request.user.sub);
+    if (!a) return reply.code(404).send({ erro: 'Análise não encontrada.' });
+    const r = await drillDaAnalise(a, (a.visuais as any[])[d.visualId], d, request.user.sub);
+    return 'erro' in r ? reply.code(r.status!).send({ erro: r.erro }) : r.resposta;
+  });
+
   const salvar = async (request: any, reply: any, id: number | null) => {
     const d = validar(
       modeloSchema.extend({
@@ -441,6 +521,9 @@ export async function rotasAnalises(app: FastifyInstance) {
     if (m.erro) return reply.code(m.status!).send({ erro: m.erro });
     const v = validarVisuais(d.visuais, m.cubos!, m.principal!);
     if (v.erro) return reply.code(400).send({ erro: v.erro });
+    if (await ligacoesSemPermissao(request.user.perfil, v.visuais!)) {
+      return reply.code(403).send({ erro: 'Ligações manuais de drill só podem ser criadas ou alteradas por um Desenvolvedor. Sem elas, a drill liga pelas colunas de mesmo nome e tipo.' });
+    }
     const visuais = JSON.stringify(v.visuais!.map(({ tipo, titulo, config: cfg, layout, cuboId }) => ({ cuboId, tipo, titulo, config: cfg, layout })));
     const cubos = JSON.stringify([...new Set(d.cubos)]);
     const params = [request.user.sub, d.nome, m.principal, cubos, visuais, JSON.stringify(d.filtros), JSON.stringify(d.filtrosTopo), JSON.stringify(d.ligacoes)];

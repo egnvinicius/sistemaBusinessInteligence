@@ -35,13 +35,15 @@ interface Props<T extends ObjetoExistente> {
   extra?: (o: T) => ReactNode;
   onFechar: () => void;
   onIncluir: (o: T, titulo: string) => void;
+  /** Título da janela (padrão: "Incluir visual existente") */
+  tituloJanela?: string;
 }
 
 /**
  * Busca um visual que já existe (pelo título, ou pelo nome do painel/análise de origem),
  * mostra a prévia e inclui uma cópia. A cópia é independente: mudar uma não muda a outra.
  */
-export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, buscar, previa, extra, onFechar, onIncluir }: Props<T>) {
+export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, buscar, previa, extra, onFechar, onIncluir, tituloJanela = 'Incluir visual existente' }: Props<T>) {
   const [busca, setBusca] = useState('');
   const [tipo, setTipo] = useState<TipoVisual | ''>('');
   const [lista, setLista] = useState<T[] | null>(null);
@@ -88,7 +90,7 @@ export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, bu
   return (
     <CModal visible size="xl" onClose={onFechar} alignment="center" backdrop="static">
       <CModalHeader>
-        <CModalTitle>Incluir visual existente</CModalTitle>
+        <CModalTitle>{tituloJanela}</CModalTitle>
       </CModalHeader>
       <CModalBody>
         <div className="incluir-existente">

@@ -9,7 +9,9 @@ export type Cond =
   | { coluna: string; tipo: 'ano'; valor: number }
   | { coluna: string; tipo: 'mes'; valor: number }
   /** Valores aceitos (lista do filtro ou chaves vindas de outro cubo pela ligação) */
-  | { coluna: string; tipo: 'em'; valores: (string | number)[] };
+  | { coluna: string; tipo: 'em'; valores: (string | number)[] }
+  /** Sem valor (drill aberta a partir de um item vazio) */
+  | { coluna: string; tipo: 'vazio' };
 
 type TipoCol = 'numero' | 'texto' | 'data';
 
@@ -32,6 +34,7 @@ const dataIso = (v: unknown): string | null => {
 
 /** Testa uma linha (cubos de consulta). */
 export function atendeCond(valor: unknown, c: Cond, conjunto?: Set<string>): boolean {
+  if (c.tipo === 'vazio') return chave(valor) === null;
   if (c.tipo === 'em') {
     const k = chave(valor);
     return k !== null && (conjunto ?? new Set(c.valores.map(chave))).has(k);
@@ -52,6 +55,7 @@ export function filtrarPorConds<T extends Record<string, unknown>>(linhas: T[], 
 /** Condição em SQL (cubos de ação). `aspas` protege o nome da coluna; `p` cria um parâmetro. */
 export function condSql(c: Cond, tipoCol: TipoCol, aspas: (n: string) => string, p: (v: unknown) => string): string {
   const col = aspas(c.coluna);
+  if (c.tipo === 'vazio') return `(${col} IS NULL OR btrim(${col}::text) = '')`;
   if (c.tipo === 'em') {
     const chaves = [...new Set(c.valores.map(chave).filter((x): x is string => x !== null))];
     if (!chaves.length) return 'FALSE';

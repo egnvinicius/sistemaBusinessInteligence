@@ -12,13 +12,16 @@ import { parametrosUsados } from '../lib/sqlParametros.js';
 import { parametrosDoFiltro } from '../paineis/filtros.js';
 import { filtroResposta } from './catalogoPaineis.js';
 import { aplicarExpressoes, avaliarExpressoes, expressoesDoConfig, problemaNaExpressao } from '../paineis/expressoes.js';
+import { filtrarPorConds, type Cond } from '../paineis/condicoes.js';
+import { acharDrill, AVISO_SEM_LIGACAO, condicoesDaDrill, ligacoesNovas, pedidoDrillSchema, type PedidoDrill } from '../paineis/drills.js';
+import type { Drill } from '../paineis/visuais.js';
 
 /**
  * exec= é SQL: só o Desenvolvedor cria ou altera. O Gestor pode mexer no resto do painel
  * mantendo as expressões que já estavam salvas.
  */
 async function conferirExpressoes(perfil: string, painelId: number | null, configs: any[]): Promise<string | null> {
-  const novas = new Set(configs.flatMap(expressoesDoConfig));
+  const novas = new Set(configs.flatMap((c) => expressoesDoConfig(c)));
   for (const e of novas) {
     const p = problemaNaExpressao(`exec=${e}`);
     if (p) return p;
@@ -36,7 +39,7 @@ async function conferirExpressoes(perfil: string, painelId: number | null, confi
   return nova ? 'Valores com exec= são expressões SQL: só um Desenvolvedor pode criá-los ou alterá-los.' : null;
 }
 import { SQL_VISIVEIS, usuarioAtivo } from './menu.js';
-import { carregarAnalise, dadosDaAnaliseSalva, definicaoDaAnaliseSalva } from './analises.js';
+import { carregarAnalise, dadosDaAnaliseSalva, definicaoDaAnaliseSalva, drillDaAnalise } from './analises.js';
 
 /* =========================================================
    Painéis: definição, dados (com filtros) e montagem
@@ -117,7 +120,7 @@ export async function filtrosComOpcoes(filtros: Filtro[]) {
  * mesmo que vários visuais a usem; o erro de um visual não derruba os outros.
  */
 export async function calcular(
-  visuais: { id: number | string; tipo: string; titulo: string; consulta_id: number; config: any; layout: any; sql: string }[],
+  visuais: { id: number | string; tipo: string; titulo: string; consulta_id: number; config: any; layout: any; sql: string; extras?: Cond[] }[],
   filtros: Filtro[],
   escolhidos: Record<string, unknown>,
 ) {
@@ -130,17 +133,101 @@ export async function calcular(
         if (semConsulta(v.tipo)) return { id: v.id, dados: dadosSemConsulta(v.tipo) };
         if (!porConsulta.has(v.consulta_id)) porConsulta.set(v.consulta_id, executarConsulta({ id: v.consulta_id, sql: v.sql }, valores));
         const r = await porConsulta.get(v.consulta_id)!;
-        const exprs = expressoesDoConfig(v.config);
+        const exprs = expressoesDoConfig(v.config, false);
         const config = exprs.length ? aplicarExpressoes(v.config, await avaliarExpressoes(exprs)) : v.config;
         const visual = { tipo: v.tipo, titulo: v.titulo, consultaId: v.consulta_id, config, layout: v.layout } as Visual;
         const problema = conferirColunas(visual, r.colunas);
         if (problema) return { id: v.id, erro: problema };
-        return { id: v.id, dados: calcularVisual(visual, r), geradoEm: r.geradoEm };
+        const linhas = v.extras?.length ? { ...r, linhas: filtrarPorConds(r.linhas, v.extras) } : r;
+        return { id: v.id, dados: calcularVisual(visual, linhas), geradoEm: r.geradoEm };
       } catch (e) {
         return { id: v.id, erro: (e as Error).message };
       }
     }),
   );
+}
+
+/* ---------- Drills ---------- */
+
+/** Visita as drills com a consulta de origem de cada uma (a do visual de cima). */
+function percorrerDrills(config: any, fonte: number, fn: (d: Drill, fonteOrigem: number) => void) {
+  for (const d of (config?.drills ?? []) as Drill[]) {
+    fn(d, fonte);
+    if (d.visual.consultaId) percorrerDrills(d.visual.config, d.visual.consultaId, fn);
+  }
+}
+
+/**
+ * Confere as drills de um painel: consulta existente, colunas e ligações.
+ * Ligações manuais são só do Desenvolvedor; os outros perfis podem manter (ou copiar) as já salvas.
+ */
+async function conferirDrills(perfil: string, visuais: { titulo: string; consultaId: number; config: any }[]): Promise<{ status: number; erro: string } | null> {
+  const lista: { d: Drill; origem: number; de: string }[] = [];
+  for (const v of visuais) percorrerDrills(v.config, v.consultaId, (d, origem) => lista.push({ d, origem, de: v.titulo }));
+  if (!lista.length) return null;
+  const semConsulta = lista.find((x) => !x.d.visual.consultaId);
+  if (semConsulta) return { status: 400, erro: `"${semConsulta.de}": a drill "${semConsulta.d.visual.titulo}" precisa de uma consulta.` };
+  const ids = [...new Set(lista.flatMap((x) => [x.origem, x.d.visual.consultaId!]))];
+  const { rows } = await query('SELECT id, colunas FROM consultas_painel WHERE id = ANY($1::int[])', [ids]);
+  const colunas = new Map<number, { nome: string; tipo: string }[]>(rows.map((r) => [r.id, r.colunas]));
+  for (const { d, origem, de } of lista) {
+    const cols = colunas.get(d.visual.consultaId!);
+    if (!cols) return { status: 400, erro: `"${de}": a consulta da drill "${d.visual.titulo}" não existe mais.` };
+    const problema = conferirColunas({ ...d.visual, consultaId: d.visual.consultaId!, layout: { x: 0, y: 0, w: 1, h: 1 } } as Visual, cols);
+    if (problema) return { status: 400, erro: `Drill de "${de}": ${problema}` };
+    for (const l of d.ligacoes) {
+      if (!colunas.get(origem)?.some((c) => c.nome === l.de)) return { status: 400, erro: `"${de}": a ligação da drill "${d.visual.titulo}" usa a coluna "${l.de}", que não existe na origem.` };
+      if (!cols.some((c) => c.nome === l.para)) return { status: 400, erro: `"${de}": a ligação da drill "${d.visual.titulo}" usa a coluna "${l.para}", que não existe na drill.` };
+    }
+  }
+  if (perfil !== 'desenvolvedor' && lista.some((x) => x.d.ligacoes.length)) {
+    const { rows: salvas } = await query(`SELECT config FROM painel_visuais WHERE config::text LIKE '%"ligacoes": [{%'`);
+    if (ligacoesNovas(visuais.map((v) => v.config), salvas.map((r) => r.config))) {
+      return { status: 403, erro: 'Ligações manuais de drill só podem ser criadas ou alteradas por um Desenvolvedor. Sem elas, a drill liga pelas colunas de mesmo nome e tipo.' };
+    }
+  }
+  return null;
+}
+
+/** Item com as colunas de origem que ele pode usar (categoria do gráfico ou colunas da tabela) */
+const categoriaDe = (config: any) => (typeof config?.categoria === 'string' ? config.categoria : null);
+
+/**
+ * Abre a drill de um visual de painel montado (consultas). `filtros` são os do painel;
+ * sem filtros (a drill ou uma anterior tirou), os @parâmetros ficam em branco (= todos).
+ */
+async function abrirDrillDoPainel(topo: { consultaId: number; config: any }, filtros: Filtro[], pedido: PedidoDrill) {
+  const achada = acharDrill(topo.config, topo.consultaId, pedido.caminho, (d) => d.visual.consultaId);
+  if (!achada) return { status: 404, erro: 'Drill não encontrada. Recarregue a página: o painel pode ter mudado.' };
+  const { drill, origem, fonteDestino } = achada;
+  const { rows } = await query('SELECT id, sql, colunas FROM consultas_painel WHERE id = ANY($1::int[])', [[origem.fonte, fonteDestino]]);
+  const destino = rows.find((r) => r.id === fonteDestino);
+  const colsOrigem = rows.find((r) => r.id === origem.fonte)?.colunas ?? [];
+  if (!destino) return { status: 404, erro: 'A consulta desta drill não existe mais.' };
+  const { conds, semLigacao } = condicoesDaDrill(drill, pedido, colsOrigem, destino.colunas, categoriaDe(origem.config));
+  const semFiltros = pedido.semFiltros || !drill.manterFiltros;
+  const [r] = await calcular(
+    [{ id: drill.id, tipo: drill.visual.tipo, titulo: drill.visual.titulo, consulta_id: destino.id, config: drill.visual.config, layout: null, sql: destino.sql, extras: conds }],
+    semFiltros ? [] : filtros,
+    semFiltros ? {} : pedido.filtros,
+  );
+  return { resposta: respostaDrill(drill, r, conds, semFiltros, semLigacao) };
+}
+
+export function respostaDrill(drill: Drill, r: { dados?: any; erro?: string; geradoEm?: string }, conds: Cond[], semFiltros: boolean, semLigacao: boolean) {
+  const dados = r.dados && semLigacao ? { ...r.dados, aviso: r.dados.aviso ? `${r.dados.aviso} ${AVISO_SEM_LIGACAO}` : AVISO_SEM_LIGACAO } : r.dados;
+  return {
+    id: drill.id,
+    tipo: drill.visual.tipo,
+    titulo: drill.visual.titulo,
+    config: drill.visual.config,
+    dados,
+    erro: r.erro,
+    geradoEm: r.geradoEm,
+    /** Para as drills desta drill: condições a herdar e se os filtros do painel saíram */
+    herdados: conds,
+    semFiltros,
+  };
 }
 
 export async function rotasPaineis(app: FastifyInstance) {
@@ -203,6 +290,26 @@ export async function rotasPaineis(app: FastifyInstance) {
     return { visuais: await calcular(visuais, filtros, d.filtros) };
   });
 
+  /** Abre uma drill de um visual do painel, filtrada pelo item clicado. */
+  app.post('/:id/drill', { preHandler: autenticado, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const id = lerId(request.params, reply);
+    if (!id) return;
+    const d = validar(pedidoDrillSchema.extend({ visualId: z.number().int().min(0) }), request.body, reply);
+    if (!d) return;
+    const p = await painelVisivel(request.user.sub, id);
+    if (!p) return reply.code(404).send({ erro: 'Painel não encontrado ou sem permissão de acesso.' });
+    if (p.analise_id) {
+      const a = await carregarAnalise(p.analise_id);
+      if (!a) return reply.code(404).send({ erro: 'A análise deste painel não existe mais.' });
+      const r = await drillDaAnalise(a, (a.visuais as any[])[d.visualId], d);
+      return 'erro' in r ? reply.code(r.status!).send({ erro: r.erro }) : r.resposta;
+    }
+    const { rows } = await query('SELECT consulta_id, config FROM painel_visuais WHERE id = $1 AND painel_id = $2', [d.visualId, id]);
+    if (!rows[0]) return reply.code(404).send({ erro: 'Visual não encontrado. Recarregue a página.' });
+    const r = await abrirDrillDoPainel({ consultaId: rows[0].consulta_id, config: rows[0].config }, await filtrosDoPainel(id), d);
+    return 'erro' in r ? reply.code(r.status!).send({ erro: r.erro }) : r.resposta;
+  });
+
   /* ---------- Montagem (Gestor e Desenvolvedor) ---------- */
 
   app.get('/:id/montagem', { preHandler: somenteAdmin }, async (request, reply) => {
@@ -244,6 +351,8 @@ export async function rotasPaineis(app: FastifyInstance) {
     }
     const semPermissao = await conferirExpressoes(request.user.perfil, id, d.visuais.map((v) => v.config));
     if (semPermissao) return reply.code(403).send({ erro: semPermissao });
+    const problemaDrill = await conferirDrills(request.user.perfil, d.visuais);
+    if (problemaDrill) return reply.code(problemaDrill.status).send({ erro: problemaDrill.erro });
 
     // As colunas usadas em cada visual precisam existir na consulta escolhida
     const ids = [...new Set(d.visuais.map((v) => v.consultaId))];
@@ -370,6 +479,23 @@ export async function rotasPaineis(app: FastifyInstance) {
         temExec: expressoesDoConfig(r.config).length > 0,
       };
     });
+  });
+
+  /** Abre uma drill de um visual ainda não salvo (testar no montador). */
+  app.post('/montagem/drill', { preHandler: somenteAdmin }, async (request, reply) => {
+    const d = validar(
+      pedidoDrillSchema.extend({ visual: visualSchema, filtrosIds: z.array(z.number().int().positive()).max(12).default([]), painelId: z.number().int().positive().nullable().default(null) }),
+      request.body,
+      reply,
+    );
+    if (!d) return;
+    const semPermissao = await conferirExpressoes(request.user.perfil, d.painelId, [d.visual.config]);
+    if (semPermissao) return reply.code(403).send({ erro: semPermissao });
+    const problemaDrill = await conferirDrills(request.user.perfil, [d.visual]);
+    if (problemaDrill) return reply.code(problemaDrill.status).send({ erro: problemaDrill.erro });
+    const filtros = d.filtrosIds.length ? await carregarFiltros(d.filtrosIds) : [];
+    const r = await abrirDrillDoPainel({ consultaId: d.visual.consultaId, config: d.visual.config }, filtros, d);
+    return 'erro' in r ? reply.code(r.status!).send({ erro: r.erro }) : r.resposta;
   });
 
   /** Calcula um visual ainda não salvo (pré-visualização no montador). */

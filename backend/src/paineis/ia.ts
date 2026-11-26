@@ -164,7 +164,7 @@ function resumoPaineis(paineis: PainelParaIa[]) {
     linhas.push(`Painel "${p.nome}"${p.descricao ? ` (${p.descricao})` : ''}:`);
     for (const v of vs) {
       // Só o que define o visual; aparência (cores, tamanhos, ícones) fica de fora para economizar
-      const { tituloCor, tituloTamanho, valorCor, valorTamanho, rotuloCor, rotuloTamanho, icone, iconeCor, iconeCorEscuro, iconeTamanho, cores, observacao, ...essencial } = v.config as any;
+      const { tituloCor, tituloTamanho, valorCor, valorTamanho, rotuloCor, rotuloTamanho, icone, iconeCor, iconeCorEscuro, iconeTamanho, cores, observacao, drills, ...essencial } = v.config as any;
       linhas.push(`  - ${v.tipo} "${v.titulo}" ${JSON.stringify(essencial)}`);
     }
   }
@@ -201,7 +201,7 @@ function instrucoes(cubos: CuboParaIa[], ligacoes: string[], atuais: VisualAtual
   // Textos escritos nos painéis não vão para a IA (ficam na análise sozinhos)
   atuais = atuais.filter((v) => v.tipo !== 'texto');
   const linhasAtuais = atuais.length
-    ? atuais.map((v, i) => `${i + 1}. [cubo ${v.cuboId}] ${v.tipo} "${v.titulo}" ${JSON.stringify({ ...v.config, observacao: undefined })}`).join('\n')
+    ? atuais.map((v, i) => `${i + 1}. [cubo ${v.cuboId}] ${v.tipo} "${v.titulo}" ${JSON.stringify({ ...v.config, observacao: undefined, drills: undefined })}`).join('\n')
     : '(nenhum ainda)';
   const linhasFiltros = filtros.length ? filtros.map((x) => `- "${x.nome}": cubo ${x.cuboId}, coluna ${x.coluna}, ${x.tipo}`).join('\n') : '(nenhum)';
   return `Você monta visualizações de BI numa ferramenta interna. Responda SEMPRE chamando a ferramenta montar_analise.
@@ -398,6 +398,9 @@ export async function montarComIa(
     // A observação é escrita pelas pessoas: a IA não cria nem muda; a do visual de mesmo título fica
     delete cfg.observacao;
     if (antes?.config?.observacao) cfg.observacao = antes.config.observacao;
+    // As drills também ficam como estavam (a IA não vê nem monta drills)
+    delete cfg.drills;
+    if ((antes?.config as any)?.drills?.length) cfg.drills = (antes!.config as any).drills;
     if (Array.isArray(cfg.filtrosVisual)) {
       const qtd = cfg.filtrosVisual.length;
       cfg.filtrosVisual = cfg.filtrosVisual.filter((f: any) => !ehExpressao(f?.valor));

@@ -48,7 +48,7 @@ export function linhasParaProporcao(w: number, larguraGrade: number, proporcao: 
 export interface ItemGrade {
   chave: string;
   layout: { x: number; y: number; w: number; h: number };
-  visual: DefinicaoVisual & { dados?: DadosVisual; erro?: string | null };
+  visual: DefinicaoVisual & { dados?: DadosVisual; erro?: string | null; onItem?: (item: Record<string, unknown>) => void };
 }
 
 /**

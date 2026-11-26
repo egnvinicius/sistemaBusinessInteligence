@@ -1,0 +1,521 @@
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { CAlert, CButton, CFormInput, CFormSelect, CFormSwitch, CModal, CModalBody, CModalFooter, CModalHeader, CModalTitle } from '@coreui/react-pro';
+import CIcon from '@coreui/icons-react';
+import { cilArrowLeft, cilCopy, cilLayers, cilLink, cilPencil, cilPlus, cilTrash } from '@coreui/icons';
+import { mensagemDeErro } from '../../api/client';
+import { rotuloColuna } from '../../lib/graficos';
+import { Visual, type DadosVisual, type TipoVisual } from './Visual';
+
+/* =========================================================
+   Drills: visuais existentes (copiados) que abrem numa janela
+   sobre o painel, filtrados pelo item clicado. A ligação é pelas
+   colunas de mesmo nome e tipo; o Desenvolvedor pode escolher
+   os pares de colunas (ligação manual).
+   ========================================================= */
+
+export type TipoDrill = Exclude<TipoVisual, 'imagem' | 'texto'>;
+
+export interface DrillConfig {
+  id: string;
+  filtrarItem: boolean;
+  manterFiltros: boolean;
+  ligacoes: { de: string; para: string }[];
+  visual: { tipo: TipoDrill; titulo: string; consultaId?: number | null; cuboId?: number | null; config: Record<string, any> };
+}
+
+export type Cond =
+  | { coluna: string; tipo: 'em'; valores: (string | number)[] }
+  | { coluna: string; tipo: 'periodo'; de: string | null; ate: string | null }
+  | { coluna: string; tipo: 'vazio' };
+
+export interface PedidoDrill {
+  caminho: string[];
+  item: Record<string, unknown>;
+  herdados: Cond[];
+  semFiltros: boolean;
+}
+
+export interface RespostaDrill {
+  id: string;
+  tipo: TipoDrill;
+  titulo: string;
+  config: Record<string, any>;
+  dados?: DadosVisual;
+  erro?: string;
+  herdados: Cond[];
+  semFiltros: boolean;
+}
+
+interface ColunaInfo {
+  nome: string;
+  tipo: 'numero' | 'texto' | 'data';
+}
+
+export const TIPOS_DRILL: TipoDrill[] = ['kpi', 'barra', 'linha', 'pizza', 'tabela'];
+
+let contador = 0;
+export const novoIdDrill = () => `d${Date.now().toString(36)}${(contador++).toString(36)}`.slice(0, 24);
+
+/** Item clicado, para limpar valores muito grandes antes de mandar */
+const limparItem = (item: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(item)
+      .slice(0, 80)
+      .map(([k, v]) => [
+        k,
+        typeof v === 'string'
+          ? v.slice(0, 500)
+          : typeof v === 'number' || typeof v === 'boolean' || v === null
+            ? v
+            : v === undefined
+              ? null
+              : String(v).slice(0, 500),
+      ]),
+  );
+
+const dataBr = (s: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
+};
+
+/** "Filial: Curitiba", "Emissão: 01/01/2024"… */
+export function descreverConds(conds: Cond[], rotulos?: Record<string, string>) {
+  return conds.map((c) => {
+    const nome = rotulos?.[c.coluna]?.trim() || rotuloColuna(c.coluna);
+    if (c.tipo === 'vazio') return { nome, valor: '(vazio)' };
+    if (c.tipo === 'periodo') return { nome, valor: c.de === c.ate ? dataBr(c.de ?? '') : `${c.de ? dataBr(c.de) : '…'} a ${c.ate ? dataBr(c.ate) : '…'}` };
+    return { nome, valor: c.valores.map((v) => (typeof v === 'number' ? v.toLocaleString('pt-BR') : v)).join(', ') };
+  });
+}
+
+/* ---------- Janela da drill (quem lê o painel) ---------- */
+
+interface Nivel {
+  /** Título do visual de onde a drill saiu */
+  origem: string;
+  /** Ids das drills até o visual de origem */
+  base: string[];
+  drills: DrillConfig[];
+  escolhida: number;
+  item: Record<string, unknown>;
+  herdados: Cond[];
+  semFiltros: boolean;
+  resposta?: RespostaDrill;
+  erro?: string;
+}
+
+interface PropsJanela {
+  origem: { titulo: string; drills: DrillConfig[] };
+  item: Record<string, unknown>;
+  abrir: (pedido: PedidoDrill) => Promise<RespostaDrill>;
+  onFechar: () => void;
+}
+
+/**
+ * Janela sobre o painel com a drill do item clicado. Dentro dela, um visual que também
+ * tem drills abre o próximo nível (encadeado), com o caminho no topo para voltar.
+ */
+export function JanelaDrill({ origem, item, abrir, onFechar }: PropsJanela) {
+  const [niveis, setNiveis] = useState<Nivel[]>(() => [
+    { origem: origem.titulo, base: [], drills: origem.drills, escolhida: 0, item: limparItem(item), herdados: [], semFiltros: false },
+  ]);
+  const atual = niveis[niveis.length - 1];
+  const drill = atual.drills[atual.escolhida];
+
+  useEffect(() => {
+    if (!drill || atual.resposta || atual.erro) return;
+    let ativo = true;
+    const nivel = niveis.length - 1;
+    abrir({ caminho: [...atual.base, drill.id], item: atual.item, herdados: atual.herdados, semFiltros: atual.semFiltros })
+      .then((r) => ativo && setNiveis((ns) => ns.map((n, i) => (i === nivel ? { ...n, resposta: r } : n))))
+      .catch((e) => ativo && setNiveis((ns) => ns.map((n, i) => (i === nivel ? { ...n, erro: mensagemDeErro(e) } : n))));
+    return () => {
+      ativo = false;
+    };
+  }, [niveis.length, atual.escolhida, atual.resposta, atual.erro]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const escolher = (i: number) => setNiveis((ns) => ns.map((n, k) => (k === ns.length - 1 ? { ...n, escolhida: i, resposta: undefined, erro: undefined } : n)));
+  const voltarPara = (k: number) => setNiveis((ns) => ns.slice(0, k + 1));
+  const r = atual.resposta;
+  const filtros = r ? descreverConds(r.herdados, r.config.rotulos) : [];
+  const proximas: DrillConfig[] = r?.config.drills ?? [];
+
+  const abrirProxima = (itemNovo: Record<string, unknown>) => {
+    if (!r || !proximas.length) return;
+    setNiveis((ns) => [
+      ...ns,
+      {
+        origem: r.titulo,
+        base: [...atual.base, drill.id],
+        drills: proximas,
+        escolhida: 0,
+        item: limparItem(itemNovo),
+        herdados: r.herdados,
+        semFiltros: r.semFiltros,
+      },
+    ]);
+  };
+
+  return (
+    <CModal
+      visible
+      size="xl"
+      alignment="center"
+      onClose={onFechar}
+      container={(document.fullscreenElement as HTMLElement | null) ?? undefined}
+      className="janela-drill"
+    >
+      <CModalHeader>
+        <CModalTitle>
+          <nav aria-label="Caminho da drill">
+            <ol className="drill-caminho">
+              {niveis.map((n, k) => (
+                <Fragment key={k}>
+                  <li>
+                    {k === 0 ? (
+                      <span>{n.origem}</span>
+                    ) : (
+                      <button type="button" className="btn btn-link p-0" onClick={() => voltarPara(k - 1)}>
+                        {n.origem}
+                      </button>
+                    )}
+                  </li>
+                  <li aria-current={k === niveis.length - 1 ? 'page' : undefined}>
+                    <strong>{n.drills[n.escolhida]?.visual.titulo}</strong>
+                  </li>
+                </Fragment>
+              ))}
+            </ol>
+          </nav>
+        </CModalTitle>
+      </CModalHeader>
+      <CModalBody>
+        <div className="drill-topo">
+          {niveis.length > 1 && (
+            <CButton size="sm" color="secondary" variant="outline" onClick={() => voltarPara(niveis.length - 2)}>
+              <CIcon icon={cilArrowLeft} className="me-1" />
+              Voltar
+            </CButton>
+          )}
+          {atual.drills.length > 1 && (
+            <div className="drill-abas" role="tablist" aria-label="Drills deste visual">
+              {atual.drills.map((d, i) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={i === atual.escolhida}
+                  className={i === atual.escolhida ? 'ativo' : ''}
+                  onClick={() => escolher(i)}
+                >
+                  {d.visual.titulo}
+                </button>
+              ))}
+            </div>
+          )}
+          <ul className="drill-filtros" aria-label="Filtrado por">
+            {filtros.map((f) => (
+              <li key={f.nome}>
+                <span>{f.nome}:</span> {f.valor}
+              </li>
+            ))}
+            {r && !filtros.length && <li className="sem">Sem filtro do item</li>}
+            {r?.semFiltros && <li className="sem">Sem os filtros do painel</li>}
+          </ul>
+        </div>
+        <div className={`drill-area drill-area--${drill?.visual.tipo ?? 'tabela'}`}>
+          {atual.erro ? (
+            <CAlert color="danger" className="mb-0">
+              {atual.erro}
+            </CAlert>
+          ) : (
+            <Visual
+              tipo={drill?.visual.tipo ?? 'tabela'}
+              titulo={drill?.visual.titulo ?? ''}
+              config={r?.config ?? drill?.visual.config ?? {}}
+              dados={r?.dados}
+              erro={r?.erro}
+              carregando={!r}
+              onItem={proximas.length ? abrirProxima : undefined}
+            />
+          )}
+        </div>
+        {proximas.length > 0 && r?.dados && <p className="form-text mb-0 mt-2">Este visual também tem drill: clique num item para abrir o próximo nível.</p>}
+      </CModalBody>
+      <CModalFooter>
+        <CButton color="secondary" variant="ghost" onClick={onFechar}>
+          Fechar
+        </CButton>
+      </CModalFooter>
+    </CModal>
+  );
+}
+
+/* ---------- Configurar as drills de um visual (quem monta) ---------- */
+
+/** Visual existente escolhido para virar drill */
+export interface EscolhaDrill {
+  tipo: TipoDrill;
+  titulo: string;
+  fonteId: number;
+  config: Record<string, any>;
+}
+
+interface PropsEditor {
+  /** Título do visual que recebe as drills */
+  titulo: string;
+  /** Tipo e configuração do visual de origem (para mostrar a ligação) */
+  origem: { tipo: TipoVisual; fonteId: number; config: Record<string, any> };
+  drills: DrillConfig[];
+  /** "consultaId" nos painéis, "cuboId" nas análises */
+  campoFonte: 'consultaId' | 'cuboId';
+  colunasDe: (fonteId: number) => ColunaInfo[] | undefined;
+  nomeFonte: (fonteId: number) => string | undefined;
+  /** Desenvolvedor: pode criar ligação manual */
+  podeLigar: boolean;
+  /** Tela "Incluir existente" para escolher o visual da drill */
+  incluir: (onEscolher: (e: EscolhaDrill) => void, onFechar: () => void) => ReactNode;
+  /** Editor do visual da drill (o mesmo dos visuais do painel) */
+  editar: (v: DrillConfig['visual'], onAplicar: (v: DrillConfig['visual']) => void, onFechar: () => void) => ReactNode;
+  nivel?: number;
+  onFechar: () => void;
+  onAplicar: (drills: DrillConfig[]) => void;
+}
+
+const MAX_DRILLS = 5;
+const MAX_NIVEL = 4;
+const pareceChave = (n: string) => /^(cd|id|cod|codigo|nr|num|numero|seq)(_|$)|_(id|cd|cod|codigo|nr|num)$/i.test(n);
+
+/** Colunas que ligam sozinhas (mesmo nome e tipo), igual ao servidor */
+function ligacaoAutomatica(origem: PropsEditor['origem'], cols: ColunaInfo[], destino: ColunaInfo[]) {
+  const categoria: string | null = typeof origem.config.categoria === 'string' ? origem.config.categoria : null;
+  const doItem =
+    origem.tipo === 'tabela'
+      ? cols.filter((c) => !(origem.config.colunas ?? []).length || origem.config.colunas.includes(c.nome))
+      : origem.tipo === 'kpi'
+        ? []
+        : cols.filter((c) => c.nome === categoria);
+  return doItem
+    .map((c) => ({ de: c, para: destino.find((d) => d.nome.toLowerCase() === c.nome.toLowerCase() && d.tipo === c.tipo) }))
+    .filter((p): p is { de: ColunaInfo; para: ColunaInfo } => !!p.para)
+    .filter((p) => p.de.nome === categoria || p.de.tipo !== 'numero' || pareceChave(p.de.nome));
+}
+
+export function EditorDrills(props: PropsEditor) {
+  const { titulo, origem, campoFonte, colunasDe, nomeFonte, podeLigar, incluir, editar, nivel = 1, onFechar, onAplicar } = props;
+  const [drills, setDrills] = useState<DrillConfig[]>(() => structuredClone(props.drills ?? []));
+  const [incluindo, setIncluindo] = useState(false);
+  const [editando, setEditando] = useState<number | null>(null);
+  const [internas, setInternas] = useState<number | null>(null);
+  const colsOrigem = useMemo(() => colunasDe(origem.fonteId) ?? [], [origem.fonteId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const mudar = (i: number, fn: (d: DrillConfig) => DrillConfig) => setDrills((ds) => ds.map((d, k) => (k === i ? fn(d) : d)));
+  const fonteDe = (d: DrillConfig) => Number(d.visual[campoFonte]);
+
+  return (
+    <>
+      <CModal visible size="lg" alignment="center" backdrop="static" onClose={onFechar} scrollable>
+        <CModalHeader>
+          <CModalTitle>Drills de "{titulo}"</CModalTitle>
+        </CModalHeader>
+        <CModalBody>
+          <p className="text-body-secondary">
+            {origem.tipo === 'kpi'
+              ? 'Ao clicar no número, a drill abre numa janela sobre o painel.'
+              : origem.tipo === 'tabela'
+                ? 'Ao clicar numa linha, a drill abre numa janela sobre o painel, filtrada pelos valores dessa linha.'
+                : 'Ao clicar numa barra, ponto ou fatia, a drill abre numa janela sobre o painel, filtrada por esse item.'}{' '}
+            A ligação é feita pelas colunas de mesmo nome e tipo.
+          </p>
+          {drills.length === 0 && <p className="lista-vazia">Nenhuma drill ainda. Escolha um visual que já existe para abrir a partir deste.</p>}
+          <ol className="lista-drills">
+            {drills.map((d, i) => {
+              const destino = colunasDe(fonteDe(d)) ?? [];
+              const auto = ligacaoAutomatica(origem, colsOrigem, destino);
+              const manual = d.ligacoes.length > 0;
+              const qtdInternas = d.visual.config.drills?.length ?? 0;
+              return (
+                <li key={d.id} className="drill-item">
+                  <div className="drill-item-cabeca">
+                    <CFormInput
+                      size="sm"
+                      aria-label="Título da drill"
+                      value={d.visual.titulo}
+                      maxLength={120}
+                      onChange={(e) => mudar(i, (x) => ({ ...x, visual: { ...x.visual, titulo: e.target.value } }))}
+                    />
+                    <span className="drill-item-fonte">{nomeFonte(fonteDe(d)) ?? 'Origem não encontrada'}</span>
+                    <div className="drill-item-acoes">
+                      <CButton size="sm" color="secondary" variant="ghost" title="Configurar o visual da drill" onClick={() => setEditando(i)}>
+                        <CIcon icon={cilPencil} />
+                        <span className="visually-hidden">Configurar {d.visual.titulo}</span>
+                      </CButton>
+                      {nivel < MAX_NIVEL && (
+                        <CButton size="sm" color="secondary" variant="ghost" title="Drills desta drill (próximo nível)" onClick={() => setInternas(i)}>
+                          <CIcon icon={cilLayers} />
+                          {qtdInternas > 0 && <span className="ms-1">{qtdInternas}</span>}
+                          <span className="visually-hidden">Drills de {d.visual.titulo}</span>
+                        </CButton>
+                      )}
+                      <CButton size="sm" color="danger" variant="ghost" title="Remover a drill" onClick={() => setDrills((ds) => ds.filter((_, k) => k !== i))}>
+                        <CIcon icon={cilTrash} />
+                        <span className="visually-hidden">Remover {d.visual.titulo}</span>
+                      </CButton>
+                    </div>
+                  </div>
+                  <div className="drill-item-opcoes">
+                    <CFormSwitch
+                      id={`dr-item-${d.id}`}
+                      label="Filtrar pelo item clicado"
+                      checked={d.filtrarItem}
+                      onChange={(e) => mudar(i, (x) => ({ ...x, filtrarItem: e.target.checked }))}
+                    />
+                    <CFormSwitch
+                      id={`dr-filtros-${d.id}`}
+                      label={`Manter os filtros do ${campoFonte === 'cuboId' ? 'topo da análise' : 'painel'}`}
+                      checked={d.manterFiltros}
+                      onChange={(e) => mudar(i, (x) => ({ ...x, manterFiltros: e.target.checked }))}
+                    />
+                  </div>
+                  {d.filtrarItem && origem.tipo !== 'kpi' && (
+                    <div className="drill-item-ligacao">
+                      <CIcon icon={cilLink} size="sm" className="me-1" />
+                      {manual ? (
+                        <span>Ligação manual: {d.ligacoes.map((l) => `${l.de} → ${l.para}`).join(', ')}</span>
+                      ) : auto.length ? (
+                        <span>Liga por {auto.map((p) => p.de.nome).join(', ')} (mesmo nome e tipo)</span>
+                      ) : (
+                        <span className="text-warning-emphasis">Sem coluna de mesmo nome e tipo: a drill abre sem o filtro do item.</span>
+                      )}
+                    </div>
+                  )}
+                  {podeLigar && d.filtrarItem && origem.tipo !== 'kpi' && (
+                    <details className="drill-ligacao-manual" open={manual}>
+                      <summary>Ligação manual (Desenvolvedor)</summary>
+                      {d.ligacoes.map((l, k) => (
+                        <div key={k} className="drill-par">
+                          <CFormSelect
+                            size="sm"
+                            aria-label="Coluna da origem"
+                            value={l.de}
+                            onChange={(e) => mudar(i, (x) => ({ ...x, ligacoes: x.ligacoes.map((y, j) => (j === k ? { ...y, de: e.target.value } : y)) }))}
+                          >
+                            {colsOrigem.map((c) => (
+                              <option key={c.nome} value={c.nome}>
+                                {c.nome}
+                              </option>
+                            ))}
+                          </CFormSelect>
+                          <span aria-hidden="true">→</span>
+                          <CFormSelect
+                            size="sm"
+                            aria-label="Coluna da drill"
+                            value={l.para}
+                            onChange={(e) => mudar(i, (x) => ({ ...x, ligacoes: x.ligacoes.map((y, j) => (j === k ? { ...y, para: e.target.value } : y)) }))}
+                          >
+                            {destino.map((c) => (
+                              <option key={c.nome} value={c.nome}>
+                                {c.nome}
+                              </option>
+                            ))}
+                          </CFormSelect>
+                          <CButton
+                            size="sm"
+                            color="danger"
+                            variant="ghost"
+                            title="Tirar este par"
+                            onClick={() => mudar(i, (x) => ({ ...x, ligacoes: x.ligacoes.filter((_, j) => j !== k) }))}
+                          >
+                            <CIcon icon={cilTrash} />
+                            <span className="visually-hidden">Tirar o par</span>
+                          </CButton>
+                        </div>
+                      ))}
+                      <CButton
+                        size="sm"
+                        color="primary"
+                        variant="ghost"
+                        disabled={!colsOrigem.length || !destino.length || d.ligacoes.length >= 20}
+                        onClick={() =>
+                          mudar(i, (x) => ({
+                            ...x,
+                            ligacoes: [...x.ligacoes, { de: auto[0]?.de.nome ?? colsOrigem[0].nome, para: auto[0]?.para.nome ?? destino[0].nome }],
+                          }))
+                        }
+                      >
+                        <CIcon icon={cilPlus} className="me-1" />
+                        Par de colunas
+                      </CButton>
+                      <div className="form-text">Com pares escolhidos, a ligação automática deixa de valer para esta drill.</div>
+                    </details>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+          <CButton color="primary" variant="outline" disabled={drills.length >= MAX_DRILLS} onClick={() => setIncluindo(true)}>
+            <CIcon icon={cilCopy} className="me-1" />
+            Adicionar drill (visual existente)
+          </CButton>
+          {drills.length >= MAX_DRILLS && <div className="form-text">Cada visual pode ter até {MAX_DRILLS} drills.</div>}
+        </CModalBody>
+        <CModalFooter>
+          <CButton color="secondary" variant="ghost" onClick={onFechar}>
+            Cancelar
+          </CButton>
+          <CButton
+            color="primary"
+            disabled={drills.some((d) => !d.visual.titulo.trim())}
+            onClick={() => onAplicar(drills.map((d) => ({ ...d, visual: { ...d.visual, titulo: d.visual.titulo.trim() } })))}
+          >
+            Aplicar
+          </CButton>
+        </CModalFooter>
+      </CModal>
+
+      {incluindo &&
+        incluir(
+          (e) => {
+            setDrills((ds) => [
+              ...ds,
+              {
+                id: novoIdDrill(),
+                filtrarItem: true,
+                manterFiltros: true,
+                ligacoes: [],
+                visual: { tipo: e.tipo, titulo: e.titulo, [campoFonte]: e.fonteId, config: structuredClone(e.config) },
+              },
+            ]);
+            setIncluindo(false);
+          },
+          () => setIncluindo(false),
+        )}
+
+      {editando !== null &&
+        drills[editando] &&
+        editar(
+          drills[editando].visual,
+          (v) => {
+            mudar(editando, (x) => ({ ...x, visual: { ...v, config: { ...v.config, drills: x.visual.config.drills ?? [] } } }));
+            setEditando(null);
+          },
+          () => setEditando(null),
+        )}
+
+      {internas !== null && drills[internas] && (
+        <EditorDrills
+          {...props}
+          titulo={drills[internas].visual.titulo}
+          origem={{ tipo: drills[internas].visual.tipo, fonteId: fonteDe(drills[internas]), config: drills[internas].visual.config }}
+          drills={drills[internas].visual.config.drills ?? []}
+          nivel={nivel + 1}
+          onFechar={() => setInternas(null)}
+          onAplicar={(lista) => {
+            mudar(internas, (x) => ({ ...x, visual: { ...x.visual, config: { ...x.visual.config, drills: lista } } }));
+            setInternas(null);
+          }}
+        />
+      )}
+    </>
+  );
+}

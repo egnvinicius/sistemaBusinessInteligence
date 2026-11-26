@@ -8,6 +8,7 @@ import { useTema } from '../../contexts/TemaContext';
 import { BarraFiltros, resumoFiltros, valoresIniciais, type FiltroPainel, type ValoresFiltros } from './BarraFiltros';
 import { GradeVisuais } from './GradeVisuais';
 import type { DadosVisual, TipoVisual } from './Visual';
+import { JanelaDrill, type PedidoDrill, type RespostaDrill } from './Drills';
 
 export interface VisualDefinido {
   id: number;
@@ -41,13 +42,15 @@ interface Props {
   vazio: ReactNode;
   /** Atalhos da tela no menu do botão direito (Editar…), além de Recarregar e Tela cheia */
   menu?: ItemMenu[];
+  /** Abre a drill de um visual (com os valores atuais dos filtros) */
+  abrirDrill?: (visualId: number, pedido: PedidoDrill & { filtros: ValoresFiltros }) => Promise<RespostaDrill>;
 }
 
 /**
  * Tela de leitura de um painel (ou de uma análise): filtros no topo, visuais em grade,
  * recarregar e tela cheia. Em tela cheia (torres de controle), atualiza sozinha a cada 5 minutos.
  */
-export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados, vazio, menu }: Props) {
+export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados, vazio, menu, abrirDrill }: Props) {
   const [valores, setValores] = useState<ValoresFiltros>(() => valoresIniciais(def.filtros));
   const [resultado, setResultado] = useState<Resultado>({});
   const [carregando, setCarregando] = useState(false);
@@ -57,6 +60,7 @@ export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados
   const { tema } = useTema();
   const tela = useRef<HTMLDivElement>(null);
   const [telaCheia, setTelaCheia] = useState(false);
+  const [drill, setDrill] = useState<{ visual: VisualDefinido; item: Record<string, unknown> } | null>(null);
 
   useEffect(() => {
     const aoMudar = () => setTelaCheia(document.fullscreenElement === tela.current && !!tela.current);
@@ -174,9 +178,24 @@ export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados
             itens={def.visuais.map((v) => ({
               chave: String(v.id),
               layout: v.layout,
-              visual: { tipo: v.tipo, titulo: v.titulo, config: v.config, dados: resultado[v.id]?.dados, erro: resultado[v.id]?.erro },
+              visual: {
+                tipo: v.tipo,
+                titulo: v.titulo,
+                config: v.config,
+                dados: resultado[v.id]?.dados,
+                erro: resultado[v.id]?.erro,
+                onItem: abrirDrill && v.config.drills?.length ? (item: Record<string, unknown>) => setDrill({ visual: v, item }) : undefined,
+              },
             }))}
           />
+          {drill && abrirDrill && (
+            <JanelaDrill
+              origem={{ titulo: drill.visual.titulo, drills: drill.visual.config.drills }}
+              item={drill.item}
+              abrir={(p) => abrirDrill(drill.visual.id, { ...p, filtros: valoresRef.current })}
+              onFechar={() => setDrill(null)}
+            />
+          )}
         </div>
       )}
     </>

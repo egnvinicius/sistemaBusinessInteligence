@@ -9,8 +9,8 @@ import { ehExpressao } from '../paineis/expressoes.js';
 import { ErroIa, erroParaCliente, montarComIa, textoDoLog } from '../paineis/ia.js';
 import { conferirColunas, todasAsDrills, visualSchema, type Drill } from '../paineis/visuais.js';
 import { expressoesDoConfig } from '../paineis/expressoes.js';
-import { acharDrill, condicoesDaDrill, ligacoesNovas, pedidoDrillSchema, tituloDaDrill, type PedidoDrill } from '../paineis/drills.js';
-import { respostaDrill } from './paineis.js';
+import { acharDrill, comFiltrosLevados, condicoesDaDrill, filtrosLevados, nomesDosLevados, ligacoesNovas, pedidoDrillSchema, tituloDaDrill, type PedidoDrill } from '../paineis/drills.js';
+import { arquivarDefinicao, carregarObjetos, copiasParaObjetos, respostaDrill, type ObjetoLinha } from './paineis.js';
 import { colunasDaAcao } from '../paineis/cuboTabela.js';
 import { carregarCubos, colunasDoCubo, cubosVisiveis, type CuboLinha } from '../paineis/cubos.js';
 import {
@@ -113,7 +113,11 @@ async function paineisDoCubo(usuarioId: number, c: CuboLinha): Promise<PainelRef
  * Valida os visuais de uma análise: cada um num dos cubos dela (sem cubo = o primeiro),
  * colunas existentes e sem exec= (expressões SQL ficam só nos painéis oficiais).
  */
-function validarVisuais(brutos: unknown[], cubos: Map<number, CuboLinha>, principal: number) {
+/**
+ * Confere os visuais da análise. `objetos` traz os objetos usados nas drills (para conferir as drills);
+ * sem ele (calcular dados, abrir drill), as drills não são conferidas: um objeto que sumiu não derruba a análise.
+ */
+function validarVisuais(brutos: unknown[], cubos: Map<number, CuboLinha>, principal: number, objetos?: Map<number, ObjetoLinha>) {
   const visuais: VisualDaAnalise[] = [];
   for (const b of brutos) {
     const bruto = (b ?? {}) as Record<string, unknown>;
@@ -126,7 +130,7 @@ function validarVisuais(brutos: unknown[], cubos: Map<number, CuboLinha>, princi
     if (expressoesDoConfig(cfg).length) {
       return { erro: `"${r.data.titulo}": valores com exec= não são permitidos nas análises.` };
     }
-    const problema = conferirColunas(r.data, c.colunas) ?? problemaNasDrills(r.data.titulo, cfg, cuboId, cubos);
+    const problema = conferirColunas(r.data, c.colunas) ?? (objetos ? problemaNasDrills(r.data.titulo, cfg, cuboId, cubos, objetos) : null);
     if (problema) return { erro: problema };
     visuais.push({ ...r.data, cuboId });
   }
@@ -134,9 +138,24 @@ function validarVisuais(brutos: unknown[], cubos: Map<number, CuboLinha>, princi
 }
 
 /** Drills de um visual da análise: cubo da própria análise, colunas e ligações existentes. */
-function problemaNasDrills(titulo: string, config: any, cuboOrigem: number, cubos: Map<number, CuboLinha>, nivel = 1): string | null {
+function problemaNasDrills(titulo: string, config: any, cuboOrigem: number, cubos: Map<number, CuboLinha>, objetos: Map<number, ObjetoLinha>, nivel = 1): string | null {
   for (const d of (config?.drills ?? []) as Drill[]) {
-    if (!d.visual) return `"${titulo}": nas análises, a drill usa um visual de análise.`;
+    if (d.objetoId) {
+      // Drill que aponta para um objeto de análise (cubo) da biblioteca
+      const o = objetos.get(d.objetoId);
+      if (!o) return `"${titulo}": o objeto da drill "${tituloDaDrill(d)}" não existe mais. Escolha outro.`;
+      if (!o.cubo_id) return `"${titulo}": a drill "${o.titulo}" é um objeto de painel (consulta); nas análises, use um objeto de cubo.`;
+      if (o.tipo === 'imagem' || o.tipo === 'texto') return `"${titulo}": a drill precisa ser um indicador, gráfico ou tabela.`;
+      const co = cubos.get(o.cubo_id);
+      if (!co) return `"${titulo}": o cubo da drill "${o.titulo}" não está na análise. Inclua o cubo antes.`;
+      if (!d.titulo) d.titulo = o.titulo;
+      for (const l of d.ligacoes) {
+        if (!cubos.get(cuboOrigem)?.colunas.some((x) => x.nome === l.de)) return `"${titulo}": a ligação da drill "${o.titulo}" usa a coluna "${l.de}", que não existe na origem.`;
+        if (!co.colunas.some((x) => x.nome === l.para)) return `"${titulo}": a ligação da drill "${o.titulo}" usa a coluna "${l.para}", que não existe na drill.`;
+      }
+      continue;
+    }
+    if (!d.visual) return `"${titulo}": escolha o objeto da drill.`;
     const c = d.visual.cuboId ? cubos.get(d.visual.cuboId) : undefined;
     if (!c) return `"${titulo}": o cubo da drill "${d.visual.titulo}" não está na análise. Inclua o cubo antes.`;
     const problema = conferirColunas({ ...d.visual, consultaId: c.consulta_id ?? 0, layout: { x: 0, y: 0, w: 1, h: 1 } } as any, c.colunas);
@@ -145,10 +164,41 @@ function problemaNasDrills(titulo: string, config: any, cuboOrigem: number, cubo
       if (!cubos.get(cuboOrigem)?.colunas.some((x) => x.nome === l.de)) return `"${titulo}": a ligação da drill "${d.visual.titulo}" usa a coluna "${l.de}", que não existe na origem.`;
       if (!c.colunas.some((x) => x.nome === l.para)) return `"${titulo}": a ligação da drill "${d.visual.titulo}" usa a coluna "${l.para}", que não existe na drill.`;
     }
-    const interno = problemaNasDrills(d.visual!.titulo, d.visual!.config, c.id, cubos, nivel + 1);
+    const interno = problemaNasDrills(d.visual!.titulo, d.visual!.config, c.id, cubos, objetos, nivel + 1);
     if (interno) return interno;
   }
   return null;
+}
+
+/** Objetos usados direto nas drills dos visuais (os das drills dos objetos ficam nos próprios objetos) */
+async function objetosDasDrills(configs: any[]) {
+  const ids: number[] = [];
+  const visitar = (c: any) => {
+    for (const d of (c?.drills ?? []) as Drill[]) {
+      if (d.objetoId) ids.push(d.objetoId);
+      else visitar(d.visual?.config);
+    }
+  };
+  configs.forEach(visitar);
+  return carregarObjetos(ids);
+}
+
+/**
+ * Confere um objeto de análise (cubo) antes de gravar: cubo liberado, colunas, sem exec= e drills.
+ * Os cubos das drills (objetos de outros cubos) entram na conferência.
+ */
+export async function conferirObjetoCubo(perfil: string, usuarioId: number, d: { tipo: string; titulo: string; cuboId: number; config: any }) {
+  const objetos = await objetosDasDrills([d.config]);
+  const ids = [d.cuboId, ...[...objetos.values()].flatMap((o) => (o.cubo_id ? [o.cubo_id] : []))];
+  const { cubos, faltando } = await carregarCubos([...new Set(ids)], usuarioId);
+  if (faltando === d.cuboId) return { status: 400, erro: 'Cubo não encontrado, inativo ou não liberado para você.' };
+  if (faltando) return { status: 400, erro: 'O cubo de uma das drills não está liberado para você.' };
+  const v = validarVisuais([{ ...d, layout: { x: 0, y: 0, w: 12, h: 8 } }], cubos, d.cuboId, objetos);
+  if (v.erro) return { status: 400, erro: v.erro };
+  if (await ligacoesSemPermissao(perfil, v.visuais!)) {
+    return { status: 403, erro: 'Ligações manuais de drill só podem ser criadas ou alteradas por um Desenvolvedor.' };
+  }
+  return { config: v.visuais![0].config };
 }
 
 /** Ligações manuais de drill: só o Desenvolvedor cria; os outros perfis mantêm ou copiam as já salvas. */
@@ -156,7 +206,8 @@ async function ligacoesSemPermissao(perfil: string, visuais: { config: any }[]) 
   if (perfil === 'desenvolvedor' || !visuais.some((v) => todasAsDrills(v.config).some((d) => d.ligacoes.length))) return false;
   const { rows } = await query(
     `SELECT x.v->'config' AS config FROM analises a, jsonb_array_elements(a.visuais) AS x(v) WHERE (x.v->'config')::text LIKE '%"ligacoes": [{%'
-     UNION ALL SELECT config FROM painel_visuais WHERE config::text LIKE '%"ligacoes": [{%'`,
+     UNION ALL SELECT config FROM painel_visuais WHERE config::text LIKE '%"ligacoes": [{%'
+     UNION ALL SELECT config FROM objetos WHERE config::text LIKE '%"ligacoes": [{%'`,
   );
   return ligacoesNovas(visuais.map((v) => v.config), rows.map((r) => r.config));
 }
@@ -172,19 +223,26 @@ export async function drillDaAnalise(a: { cubos: number[]; filtrosTopo: unknown;
   const v = validarVisuais([bruto], cubos, a.cubos[0]);
   if (v.erro) return { status: 400, erro: v.erro };
   const topo = v.visuais![0];
-  const achada = await acharDrill(topo.config, topo.cuboId, pedido.caminho, async (d) =>
-    d.visual?.cuboId ? { tipo: d.visual.tipo, titulo: tituloDaDrill(d), fonte: d.visual.cuboId, config: d.visual.config } : null,
-  );
+  const achada = await acharDrill(topo.config, topo.cuboId, pedido.caminho, async (d) => {
+    if (d.objetoId) {
+      // Objeto de cubo: o cubo dele precisa estar na análise
+      const o = (await carregarObjetos([d.objetoId])).get(d.objetoId);
+      return o?.cubo_id && cubos.has(o.cubo_id) ? { tipo: o.tipo, titulo: tituloDaDrill(d, o), fonte: o.cubo_id, config: o.config } : null;
+    }
+    return d.visual?.cuboId ? { tipo: d.visual.tipo, titulo: tituloDaDrill(d), fonte: d.visual.cuboId, config: d.visual.config } : null;
+  });
   if (!achada) return { status: 404, erro: 'Drill não encontrada. Recarregue a página: a análise pode ter mudado.' };
-  const { drill, origem, destino: alvo } = achada;
+  const { drill, origem, destino: alvo, passos } = achada;
   const destino = cubos.get(alvo.fonte)!;
-  const { conds, semLigacao } = condicoesDaDrill(drill, pedido, cubos.get(origem.fonte)?.colunas ?? [], destino.colunas, typeof origem.config?.categoria === 'string' ? origem.config.categoria : null);
+  const levados = filtrosLevados(passos, (fonte) => (cubos.has(fonte) ? colunasDoCubo(cubos.get(fonte)!) : []));
+  const { conds, semLigacao, rotulos, aliases } = condicoesDaDrill(drill, pedido, (cubos.has(origem.fonte) ? colunasDoCubo(cubos.get(origem.fonte)!) : []), colunasDoCubo(destino), typeof origem.config?.categoria === 'string' ? origem.config.categoria : null, origem.config);
+  nomesDosLevados(levados, origem.config, colunasDoCubo(destino), { rotulos, aliases });
   const semFiltros = pedido.semFiltros || !drill.manterFiltros;
   const filtrosTopo = semFiltros ? [] : z.array(filtroTopoSchema).catch([]).parse(a.filtrosTopo);
   const ligacoes = ligacoesSchema.catch({ manuais: [], desligadas: [] }).parse(a.ligacoes);
-  const visual = { tipo: alvo.tipo, titulo: alvo.titulo, config: alvo.config, consultaId: destino.consulta_id ?? 0, cuboId: destino.id, layout: { x: 0, y: 0, w: 1, h: 1 }, extras: conds } as VisualDaAnalise;
+  const visual = { tipo: alvo.tipo, titulo: alvo.titulo, config: comFiltrosLevados(alvo.config, levados), consultaId: destino.consulta_id ?? 0, cuboId: destino.id, layout: { x: 0, y: 0, w: 1, h: 1 }, extras: conds } as VisualDaAnalise;
   const [r] = await calcularAnalise(cubos, [visual], filtrosTopo, ligacoes, semFiltros ? {} : pedido.filtros);
-  return { resposta: respostaDrill({ id: drill.id, ...alvo }, r, conds, semFiltros, semLigacao) };
+  return { resposta: respostaDrill({ id: drill.id, ...alvo }, r, conds, semFiltros, semLigacao, { rotulos, aliases, levados }) };
 }
 
 /** Cubos de uma análise que o usuário pode usar, com o modelo conferido. */
@@ -382,7 +440,7 @@ export async function rotasAnalises(app: FastifyInstance) {
    * Só os de cubos que a pessoa ainda pode usar; imagens valem sempre.
    */
   app.get('/objetos', async (request, reply) => {
-    const q = request.query as { busca?: string; tipo?: string; analiseId?: string };
+    const q = request.query as { busca?: string; tipo?: string; analiseId?: string; drill?: string };
     const busca = String(q.busca ?? '').trim().slice(0, 120);
     const tipo = ['kpi', 'barra', 'linha', 'pizza', 'tabela', 'imagem', 'texto'].includes(String(q.tipo)) ? String(q.tipo) : null;
     const u = await usuarioAtivo(request.user.sub);
@@ -397,10 +455,41 @@ export async function rotasAnalises(app: FastifyInstance) {
     );
     const normal = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const termo = normal(busca);
-    const saida = [];
+    const saida: any[] = [];
+    const bib: any[] = [];
+    // Objetos de análise da biblioteca: os próprios (Gestor e Desenvolvedor veem todos)
+    const { rows: biblioteca } = await query(
+      `SELECT o.id, o.tipo, o.titulo, o.cubo_id AS "cuboId", o.config, o.origem, o.criado_por AS "donoId", u.nome AS dono
+         FROM objetos o LEFT JOIN usuarios u ON u.id = o.criado_por
+        WHERE o.cubo_id IS NOT NULL AND ($1::boolean OR o.criado_por = $2) AND ($3::text IS NULL OR o.tipo = $3)
+        ORDER BY LOWER(o.titulo), o.id`,
+      [u.veTudo, request.user.sub, tipo],
+    );
+    // Na escolha da drill, o visual igual a um objeto próprio da biblioteca aparece só uma vez (como objeto): escolher um ou outro dá no mesmo
+    const assinatura = (v: any) => JSON.stringify([v.tipo, v.titulo, v.cuboId, v.config ?? {}]);
+    const proprios = new Set(q.drill === '1' ? biblioteca.filter((o) => o.donoId === request.user.sub).map(assinatura) : []);
+    for (const o of biblioteca) {
+      const cubo = cubos.get(o.cuboId);
+      if (!cubo) continue;
+      if (termo && ![o.titulo, cubo.nome, 'biblioteca', o.tipo === 'texto' ? o.config?.texto : ''].some((t) => normal(String(t ?? '')).includes(termo))) continue;
+      bib.push({
+        id: `o${o.id}`,
+        objetoId: o.id,
+        tipo: o.tipo,
+        titulo: o.titulo,
+        cuboId: o.cuboId,
+        cuboNome: cubo.nome,
+        config: o.config ?? {},
+        layout: null,
+        analiseId: null,
+        analiseNome: `Biblioteca de objetos${o.dono && u.veTudo ? ` (de ${o.dono})` : ''}`,
+      });
+      if (bib.length >= 60) break;
+    }
     for (const r of rows) {
       const v = r.visual ?? {};
       if (tipo && v.tipo !== tipo) continue;
+      if (proprios.has(assinatura(v))) continue;
       const cubo = cubos.get(v.cuboId);
       if (v.tipo !== 'imagem' && v.tipo !== 'texto' && !cubo) continue;
       if (termo && ![v.titulo, r.analiseNome, cubo?.nome ?? '', v.tipo === 'texto' ? v.config?.texto : ''].some((t) => normal(String(t ?? '')).includes(termo))) continue;
@@ -412,12 +501,15 @@ export async function rotasAnalises(app: FastifyInstance) {
         cuboNome: cubo?.nome ?? null,
         config: v.config ?? {},
         layout: v.layout,
+        objetoId: null,
         analiseId: r.analiseId,
         analiseNome: r.analiseNome,
       });
       if (saida.length >= 60) break;
     }
-    return saida;
+    // Primeiro os desta análise, depois a biblioteca, depois as outras análises
+    const desta = saida.filter((x) => String(x.analiseId) === String(q.analiseId));
+    return [...desta, ...bib, ...saida.filter((x) => String(x.analiseId) !== String(q.analiseId))];
   });
 
   /* ---------- Análises pessoais ---------- */
@@ -524,12 +616,25 @@ export async function rotasAnalises(app: FastifyInstance) {
     return 'erro' in r ? reply.code(r.status!).send({ erro: r.erro }) : r.resposta;
   });
 
+  /** A análise já usava este objeto (um Gestor pode ter colocado): o dono pode manter */
+  const objetoJaUsado = async (analiseId: number | null, objetoId: number) => {
+    if (!analiseId) return false;
+    const { rows } = await query(
+      `SELECT 1 FROM analises a, jsonb_array_elements(a.visuais) x(v)
+        WHERE a.id = $1 AND jsonb_path_exists(x.v->'config', 'strict $.**.objetoId ? (@ == $id)', jsonb_build_object('id', $2::int)) LIMIT 1`,
+      [analiseId, objetoId],
+    );
+    return !!rows[0];
+  };
+
   const salvar = async (request: any, reply: any, id: number | null) => {
     const d = validar(
       modeloSchema.extend({
         nome: z.string().trim().min(1, 'Dê um nome à análise.').max(120),
         visuais: visuaisSchema,
         filtros: valoresSchema,
+        /** Visuais tirados com "Somente visual": vão para a biblioteca de objetos */
+        arquivar: z.array(z.unknown()).max(40).default([]),
       }),
       comCuboUnico(request.body),
       reply,
@@ -537,12 +642,28 @@ export async function rotasAnalises(app: FastifyInstance) {
     if (!d) return;
     const m = await abrirModelo(request.user.sub, d);
     if (m.erro) return reply.code(m.status!).send({ erro: m.erro });
-    const v = validarVisuais(d.visuais, m.cubos!, m.principal!);
+    const objetos = await objetosDasDrills(d.visuais.map((x: any) => x?.config));
+    const v = validarVisuais(d.visuais, m.cubos!, m.principal!, objetos);
     if (v.erro) return reply.code(400).send({ erro: v.erro });
+    // Os tirados da tela só precisam ser visuais válidos (as drills deles são conferidas ao usar)
+    const arquivar = validarVisuais(d.arquivar, m.cubos!, m.principal!);
+    if (arquivar.erro) return reply.code(400).send({ erro: `Visual tirado da análise: ${arquivar.erro}` });
+    // Drills de objeto que não são do usuário: só Gestor e Desenvolvedor usam objetos de outras pessoas
+    if (request.user.perfil === 'usuario') {
+      const alheio = [...objetos.values()].find((o) => o.criado_por !== request.user.sub);
+      if (alheio && !(await objetoJaUsado(id, alheio.id))) {
+        return reply.code(403).send({ erro: `O objeto "${alheio.titulo}" é de outra pessoa. Escolha um objeto seu para a drill.` });
+      }
+    }
     if (await ligacoesSemPermissao(request.user.perfil, v.visuais!)) {
       return reply.code(403).send({ erro: 'Ligações manuais de drill só podem ser criadas ou alteradas por um Desenvolvedor. Sem elas, a drill liga pelas colunas de mesmo nome e tipo.' });
     }
+    // Drills antigas (cópia) viram objetos de cubo; os tirados com "Somente visual" entram na biblioteca
+    const origem = `Análise ${d.nome}`;
+    for (const x of v.visuais!) await copiasParaObjetos({ query }, x.config, request.user.sub, `Drill da análise ${d.nome}`);
+    for (const x of arquivar.visuais!) await arquivarDefinicao({ query }, { tipo: x.tipo, titulo: x.titulo, cuboId: x.cuboId, config: x.config }, request.user.sub, origem);
     const visuais = JSON.stringify(v.visuais!.map(({ tipo, titulo, config: cfg, layout, cuboId }) => ({ cuboId, tipo, titulo, config: cfg, layout })));
+    const salvos = v.visuais!.map((x) => ({ config: x.config }));
     const cubos = JSON.stringify([...new Set(d.cubos)]);
     const params = [request.user.sub, d.nome, m.principal, cubos, visuais, JSON.stringify(d.filtros), JSON.stringify(d.filtrosTopo), JSON.stringify(d.ligacoes)];
     if (id) {
@@ -552,13 +673,13 @@ export async function rotasAnalises(app: FastifyInstance) {
         [...params, id],
       );
       if (!rowCount) return reply.code(404).send({ erro: 'Análise não encontrada.' });
-      return { id };
+      return { id, visuais: salvos };
     }
     const { rows } = await query(
       `INSERT INTO analises (usuario_id, nome, cubo_id, cubos, visuais, filtros, filtros_topo, ligacoes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
       params,
     );
-    return reply.code(201).send({ id: rows[0].id });
+    return reply.code(201).send({ id: rows[0].id, visuais: salvos });
   };
 
   app.post('/', (request, reply) => salvar(request, reply, null));
@@ -711,8 +832,16 @@ export async function rotasAnalises(app: FastifyInstance) {
     if (p[0]) {
       return reply.code(409).send({ erro: `Esta análise está publicada como o painel "${p[0].nome}". Despublique o painel antes de excluir a análise.` });
     }
-    const { rowCount } = await query('DELETE FROM analises WHERE id = $1 AND usuario_id = $2', [id, request.user.sub]);
-    if (!rowCount) return reply.code(404).send({ erro: 'Análise não encontrada.' });
+    const a = await carregarAnalise(id, request.user.sub);
+    if (!a) return reply.code(404).send({ erro: 'Análise não encontrada.' });
+    // Por padrão os visuais ficam na biblioteca de objetos; ?manterVisuais=false exclui tudo de vez
+    if ((request.query as { manterVisuais?: string }).manterVisuais !== 'false') {
+      for (const v of a.visuais as any[]) {
+        if (!v?.cuboId) continue;
+        await arquivarDefinicao({ query }, { tipo: v.tipo, titulo: v.titulo, cuboId: v.cuboId, config: v.config ?? {} }, request.user.sub, `Análise ${a.nome}`);
+      }
+    }
+    await query('DELETE FROM analises WHERE id = $1 AND usuario_id = $2', [id, request.user.sub]);
     return reply.code(204).send();
   });
 }

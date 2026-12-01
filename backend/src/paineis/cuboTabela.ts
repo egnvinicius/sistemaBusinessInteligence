@@ -5,7 +5,7 @@ import { comLeitura, tiposPg } from './consultas.js';
 import { condSql, type Cond } from './condicoes.js';
 import { formulaSql, prepararCalculadas, type TipoValor } from './formulas.js';
 import type { FiltroVisual } from './destaques.js';
-import { calcularVisual, type Visual } from './visuais.js';
+import { calcularVisual, resumoDaColuna, type Visual } from './visuais.js';
 
 /* =========================================================
    Cubo a partir de uma AÇÃO: lê direto a tabela que a ação
@@ -204,6 +204,9 @@ export async function calcularVisualDaTabela(tabela: string, colunasTabela: Colu
 
   let sql: string;
   let configCalculo: Record<string, unknown>;
+  /** Tabela agrupada: a consulta sem limite (base do total) e as colunas que viraram resumo */
+  let sqlAgrupada: string | null = null;
+  let resumidas = new Set<string>();
   switch (v.tipo) {
     case 'kpi': {
       const partes = [`${medidaSql(c.medida, c.agregacao)} AS ${aspas(c.medida)}`];
@@ -224,8 +227,34 @@ export async function calcularVisualDaTabela(tabela: string, colunasTabela: Colu
       break;
     }
     default: {
-      // Tabela: linhas de detalhe (sem agregar), com as colunas dos destaques também
       const exibidas: string[] = c.colunas?.length ? c.colunas : colunas.map((x) => x.nome);
+      if (c.agrupar) {
+        // Tabela agrupada: uma linha por combinação das colunas sem resumo, as com resumo calculadas no banco
+        const resumo = (n: string) => (agregadas.has(n) ? 'formula' : resumoDaColuna(c.resumos?.[n], col(n).tipo));
+        const chaves = exibidas.filter((n) => !resumo(n));
+        const partes = exibidas.map((n) => {
+          const t = resumo(n);
+          if (!t) return aspas(col(n).nome);
+          if (t === 'formula') return `${medidaSql(n, 'soma')} AS ${aspas(n)}`;
+          if (t === 'distintos') return `COUNT(DISTINCT ${aspas(col(n).nome)})::float8 AS ${aspas(n)}`;
+          return `(${agregacaoSql(t, n)})::float8 AS ${aspas(n)}`;
+        });
+        sqlAgrupada = `SELECT ${partes.join(', ')} FROM ${tabela} ${where}${chaves.length ? ` GROUP BY ${chaves.map(aspas).join(', ')}` : ''}`;
+        const ordem = chaves.map((n) => exibidas.indexOf(n) + 1);
+        sql = `${sqlAgrupada}${ordem.length ? ` ORDER BY ${ordem.join(', ')}` : ''} LIMIT ${LIMITE_TABELA + 1}`;
+        resumidas = new Set(exibidas.filter((n) => resumo(n)));
+        // As linhas já chegam agrupadas: o cálculo comum só monta a tabela (destaques só nas colunas exibidas)
+        configCalculo = {
+          ...c,
+          colunas: exibidas,
+          agrupar: false,
+          destaques: (c.destaques ?? []).filter((d: any) => exibidas.includes(d.coluna)),
+          filtrosVisual: [],
+          calculadas: [],
+        };
+        break;
+      }
+      // Tabela: linhas de detalhe (sem agregar), com as colunas dos destaques também
       const colunasDestaque = (c.destaques ?? []).map((d: any) => d.coluna);
       const todas = [...new Set([...exibidas, ...colunasDestaque])].map((n) => col(n));
       sql = `SELECT ${todas.map((x) => aspas(x.nome)).join(', ')} FROM ${tabela} ${where} LIMIT ${LIMITE_TABELA + 1}`;
@@ -240,7 +269,7 @@ export async function calcularVisualDaTabela(tabela: string, colunasTabela: Colu
       const q = await cliente.query({ text: sql, values: valores, types: tiposPg } as any);
       const limite = v.tipo === 'tabela' ? LIMITE_TABELA : LIMITE_CATEGORIAS;
       return {
-        colunas: q.fields.map((f: { name: string }) => ({ nome: f.name, tipo: colunas.find((x) => x.nome === f.name)?.tipo ?? 'numero' })),
+        colunas: q.fields.map((f: { name: string }) => ({ nome: f.name, tipo: resumidas.has(f.name) ? 'numero' : (colunas.find((x) => x.nome === f.name)?.tipo ?? 'numero') })),
         linhas: q.rows.slice(0, limite),
         truncado: q.rows.length > limite,
         geradoEm: new Date().toISOString(),
@@ -252,7 +281,9 @@ export async function calcularVisualDaTabela(tabela: string, colunasTabela: Colu
   // Total da tabela: no banco, sobre todas as linhas filtradas (a tabela mostra só as primeiras 1.000)
   const totais = Object.entries((c.totais ?? {}) as Record<string, string>).filter(([n]) => (((configCalculo as any).colunas ?? []) as string[]).includes(n) && colunas.some((x) => x.nome === n));
   if (v.tipo === 'tabela' && totais.length && dados) {
-    const sqlTotal = `SELECT ${totais.map(([n, t], i) => `(${agregacaoSql(t, n)})::float8 AS t${i}`).join(', ')} FROM ${tabela} ${where}`;
+    // Agrupada: o total é o das linhas agrupadas
+    const deOnde = sqlAgrupada ? `(${sqlAgrupada}) AS agrupada` : `${tabela} ${where}`;
+    const sqlTotal = `SELECT ${totais.map(([n, t], i) => `(${agregacaoSql(t, n)})::float8 AS t${i}`).join(', ')} FROM ${deOnde}`;
     const chaveTotal = `total|${sqlTotal}|${JSON.stringify(valores)}`;
     let linha = lerCache(chaveTotal) as unknown as Record<string, number | null> | null;
     if (!linha) {
@@ -261,6 +292,7 @@ export async function calcularVisualDaTabela(tabela: string, colunasTabela: Colu
     }
     (dados as any).totais = Object.fromEntries(totais.map(([n], i) => [n, linha![`t${i}`] ?? null]));
   }
+  if (sqlAgrupada && dados) (dados as any).agrupada = [...resumidas];
   if (r.truncado && dados && 'aviso' in dados) {
     (dados as any).aviso =
       v.tipo === 'tabela' ? 'Mostrando as primeiras 1.000 linhas. Use filtros para ver o restante.' : 'Há categorias demais; só as primeiras 5.000 entraram no gráfico.';

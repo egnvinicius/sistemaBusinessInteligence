@@ -4,6 +4,7 @@ import CIcon from '@coreui/icons-react';
 import { cilArrowLeft, cilCopy, cilLayers, cilLink, cilPencil, cilPlus, cilTrash } from '@coreui/icons';
 import { mensagemDeErro } from '../../api/client';
 import { rotuloColuna } from '../../lib/graficos';
+import { descreverFiltros, NOME_CONDICAO, type FiltroVisual } from '../../lib/filtrosVisual';
 import { Visual, type DadosVisual, type TipoVisual } from './Visual';
 
 /* =========================================================
@@ -33,7 +34,9 @@ export interface ObjetoResumo {
   id: number;
   tipo: TipoVisual;
   titulo: string;
-  consultaId: number;
+  /** Objeto de painel (consulta) ou de análise (cubo) */
+  consultaId: number | null;
+  cuboId?: number | null;
 }
 
 /** Nome da drill (abas, caminho e lista) */
@@ -59,6 +62,12 @@ export interface RespostaDrill {
   dados?: DadosVisual;
   erro?: string;
   herdados: Cond[];
+  /** Nome das colunas filtradas pelo item clicado (Nome exibido na origem ou alias) */
+  rotulos?: Record<string, string>;
+  /** Alias de cada coluna filtrada */
+  aliases?: Record<string, string>;
+  /** Filtros dos visuais de origem que também valem nesta drill */
+  filtrosOrigem?: FiltroVisual[];
   semFiltros: boolean;
 }
 
@@ -115,6 +124,8 @@ interface Nivel {
   escolhida: number;
   item: Record<string, unknown>;
   herdados: Cond[];
+  /** Nomes das colunas herdadas dos níveis anteriores */
+  rotulos: Record<string, string>;
   semFiltros: boolean;
   resposta?: RespostaDrill;
   erro?: string;
@@ -133,7 +144,7 @@ interface PropsJanela {
  */
 export function JanelaDrill({ origem, item, abrir, onFechar }: PropsJanela) {
   const [niveis, setNiveis] = useState<Nivel[]>(() => [
-    { origem: origem.titulo, base: [], drills: origem.drills, escolhida: 0, item: limparItem(item), herdados: [], semFiltros: false },
+    { origem: origem.titulo, base: [], drills: origem.drills, escolhida: 0, item: limparItem(item), herdados: [], rotulos: {}, semFiltros: false },
   ]);
   const atual = niveis[niveis.length - 1];
   const drill = atual.drills[atual.escolhida];
@@ -153,7 +164,19 @@ export function JanelaDrill({ origem, item, abrir, onFechar }: PropsJanela) {
   const escolher = (i: number) => setNiveis((ns) => ns.map((n, k) => (k === ns.length - 1 ? { ...n, escolhida: i, resposta: undefined, erro: undefined } : n)));
   const voltarPara = (k: number) => setNiveis((ns) => ns.slice(0, k + 1));
   const r = atual.resposta;
-  const filtros = r ? descreverConds(r.herdados, r.config.rotulos) : [];
+  // Nome exibido no visual da drill > nome do item clicado > nome dos níveis anteriores > alias da coluna
+  const preenchidos = (o?: Record<string, unknown>) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => typeof v === 'string' && v.trim())) as Record<string, string>;
+  const nomes: Record<string, string> = { ...preenchidos(r?.aliases), ...atual.rotulos, ...preenchidos(r?.rotulos), ...preenchidos(r?.config.rotulos) };
+  const filtros = r ? descreverConds(r.herdados, nomes) : [];
+  // Filtros do visual de origem: um por etiqueta; com "OU", uma etiqueta só com a regra inteira
+  const filtrosOrigem = r?.filtrosOrigem ?? [];
+  const nomeDe = (c: string) => nomes[c]?.trim() || rotuloColuna(c);
+  const doVisual = filtrosOrigem.some((f) => f.ligacao === 'ou')
+    ? [{ nome: 'Filtro do visual', valor: descreverFiltros(filtrosOrigem, Object.fromEntries(filtrosOrigem.map((f) => [f.coluna, nomeDe(f.coluna)]))) }]
+    : filtrosOrigem.map((f) => ({
+        nome: nomeDe(f.coluna),
+        valor: `${NOME_CONDICAO[f.condicao] ?? f.condicao}${f.condicao === 'vazio' || f.condicao === 'nao_vazio' ? '' : /^\s*exec\s*=/i.test(f.valor) ? ' (expressão calculada)' : ` ${f.valor}`}`,
+      }));
   const proximas: DrillConfig[] = r?.config.drills ?? [];
 
   const abrirProxima = (itemNovo: Record<string, unknown>) => {
@@ -167,6 +190,7 @@ export function JanelaDrill({ origem, item, abrir, onFechar }: PropsJanela) {
         escolhida: 0,
         item: limparItem(itemNovo),
         herdados: r.herdados,
+        rotulos: nomes,
         semFiltros: r.semFiltros,
       },
     ]);
@@ -235,7 +259,12 @@ export function JanelaDrill({ origem, item, abrir, onFechar }: PropsJanela) {
                 <span>{f.nome}:</span> {f.valor}
               </li>
             ))}
-            {r && !filtros.length && <li className="sem">Sem filtro do item</li>}
+            {doVisual.map((f, i) => (
+              <li key={`v${i}`} className="do-visual" title="Filtro do visual de origem">
+                <span>{f.nome}:</span> {f.valor}
+              </li>
+            ))}
+            {r && !filtros.length && !doVisual.length && <li className="sem">Sem filtro do item</li>}
             {r?.semFiltros && <li className="sem">Sem os filtros do painel</li>}
           </ul>
         </div>
@@ -333,7 +362,7 @@ export function EditorDrills(props: PropsEditor) {
   const colsOrigem = useMemo(() => colunasDe(origem.fonteId) ?? [], [origem.fonteId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mudar = (i: number, fn: (d: DrillConfig) => DrillConfig) => setDrills((ds) => ds.map((d, k) => (k === i ? fn(d) : d)));
-  const fonteDe = (d: DrillConfig) => (d.objetoId ? (objeto?.(d.objetoId)?.consultaId ?? 0) : Number(d.visual?.[campoFonte]));
+  const fonteDe = (d: DrillConfig) => (d.objetoId ? (objeto?.(d.objetoId)?.[campoFonte] ?? 0) : Number(d.visual?.[campoFonte]));
 
   return (
     <>
@@ -379,7 +408,7 @@ export function EditorDrills(props: PropsEditor) {
                     >
                       {d.objetoId
                         ? obj
-                          ? `Objeto: ${obj.titulo} · ${nomeFonte(obj.consultaId) ?? ''}`
+                          ? `Objeto: ${obj.titulo} · ${nomeFonte(Number(obj[campoFonte])) ?? ''}`
                           : 'Objeto não encontrado'
                         : `${nomeFonte(fonteDe(d)) ?? 'Origem não encontrada'}${!editar ? ' · vira objeto ao salvar' : ''}`}
                     </span>

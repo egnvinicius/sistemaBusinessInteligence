@@ -16,7 +16,11 @@ import { MAX_NIVEL_DRILL, todasAsDrills, type Drill } from './visuais.js';
 export interface ColunaInfo {
   nome: string;
   tipo: string;
+  /** Alias da coluna (cubos) */
+  descricao?: string | null;
 }
+
+const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : null);
 
 const valorItem = z.union([z.string().max(500), z.number(), z.boolean(), z.null()]);
 
@@ -66,6 +70,8 @@ export async function acharDrill(configTopo: any, fonteTopo: number, caminho: st
   let origem: { config: any; fonte: number } | null = null;
   let drill: Drill | null = null;
   let destino: DestinoDrill | null = null;
+  /** Todos os níveis do caminho, do visual de origem até a drill aberta */
+  const passos: PassoDrill[] = [];
   for (const id of caminho) {
     const d = ((config?.drills ?? []) as Drill[]).find((x) => x.id === id);
     if (!d) return null;
@@ -74,11 +80,109 @@ export async function acharDrill(configTopo: any, fonteTopo: number, caminho: st
     origem = { config, fonte };
     drill = d;
     destino = alvo;
+    passos.push({ drill: d, origem, destino: alvo });
     config = alvo.config;
     fonte = alvo.fonte;
   }
-  return drill && origem && destino ? { drill, origem, destino } : null;
+  return drill && origem && destino ? { drill, origem, destino, passos } : null;
 }
+
+export interface PassoDrill {
+  drill: Drill;
+  origem: { config: any; fonte: number };
+  destino: DestinoDrill;
+}
+
+/* ---------- Filtros do visual de origem levados para a drill ---------- */
+
+export interface FiltroVisualDrill {
+  coluna: string;
+  condicao: string;
+  valor: string;
+  ligacao: 'e' | 'ou';
+}
+
+/** Filtros do visual em grupos: "E" dentro do grupo, "OU" entre os grupos (como no cálculo). */
+function gruposDe(filtros: FiltroVisualDrill[]) {
+  const grupos: FiltroVisualDrill[][] = [[]];
+  filtros.forEach((f, i) => {
+    grupos.at(-1)!.push(f);
+    if (f.ligacao === 'ou' && i < filtros.length - 1) grupos.push([]);
+  });
+  return grupos.filter((g) => g.length);
+}
+
+function deGrupos(grupos: FiltroVisualDrill[][]): FiltroVisualDrill[] {
+  return grupos.flatMap((g, gi) => g.map((f, i) => ({ ...f, ligacao: i === g.length - 1 && gi < grupos.length - 1 ? 'ou' : 'e' }) as FiltroVisualDrill));
+}
+
+const LIMITE_FILTROS_LEVADOS = 60;
+
+/** (a) E (b), mantendo os "OU" de cada lado. */
+export function combinarFiltros(a: FiltroVisualDrill[], b: FiltroVisualDrill[]): FiltroVisualDrill[] {
+  if (!a.length) return b;
+  if (!b.length) return a;
+  const ga = gruposDe(a);
+  const gb = gruposDe(b);
+  return deGrupos(ga.flatMap((x) => gb.map((y) => [...x, ...y])));
+}
+
+const filtrosDoConfig = (config: any): FiltroVisualDrill[] =>
+  (Array.isArray(config?.filtrosVisual) ? config.filtrosVisual : []).filter(
+    (f: any) => f && typeof f.coluna === 'string' && typeof f.condicao === 'string',
+  ).map((f: any) => ({ coluna: f.coluna, condicao: f.condicao, valor: String(f.valor ?? ''), ligacao: f.ligacao === 'ou' ? 'ou' : 'e' }));
+
+/**
+ * Leva os filtros para as colunas do destino: mesmo nome e tipo, ou pela ligação manual.
+ * Filtro sem coluna no destino sai (a drill mostra mais, nunca menos); se um grupo "OU"
+ * inteiro ficar sem coluna, nada é levado, porque esse grupo deixaria passar tudo.
+ */
+function filtrosNoDestino(filtros: FiltroVisualDrill[], drill: Drill, origem: ColunaInfo[], destino: ColunaInfo[]) {
+  const grupos = gruposDe(filtros).map((g) =>
+    g.flatMap((f) => {
+      const de = origem.find((c) => c.nome === f.coluna);
+      if (!de) return [];
+      const nome = drill.ligacoes.find((l) => l.de === f.coluna)?.para ?? f.coluna;
+      const para = destino.find((c) => c.nome.toLowerCase() === nome.toLowerCase() && c.tipo === de.tipo);
+      return para ? [{ ...f, coluna: para.nome }] : [];
+    }),
+  );
+  if (!grupos.length || grupos.some((g) => !g.length)) return [];
+  return deGrupos(grupos);
+}
+
+/**
+ * Filtros dos visuais de origem que valem na drill aberta, nível a nível: cada visual passa
+ * os seus filtros (e os que recebeu) para o seguinte. Uma drill com "manter filtros"
+ * desligado começa do zero. Calculado no servidor a partir do caminho salvo.
+ */
+export function filtrosLevados(passos: PassoDrill[], colunasDe: (fonte: number) => ColunaInfo[]): FiltroVisualDrill[] {
+  let levados: FiltroVisualDrill[] = [];
+  for (const p of passos) {
+    if (!p.drill.manterFiltros) {
+      levados = [];
+      continue;
+    }
+    const daOrigem = combinarFiltros(levados, filtrosDoConfig(p.origem.config));
+    levados = filtrosNoDestino(daOrigem, p.drill, colunasDe(p.origem.fonte), colunasDe(p.destino.fonte));
+    if (levados.length > LIMITE_FILTROS_LEVADOS) levados = [];
+  }
+  return levados;
+}
+
+/** Nomes das colunas dos filtros levados: Nome exibido no visual de origem e alias da coluna */
+export function nomesDosLevados(levados: FiltroVisualDrill[], configOrigem: any, destino: ColunaInfo[], nomes: { rotulos: Record<string, string>; aliases: Record<string, string> }) {
+  for (const f of levados) {
+    const exibido = texto(configOrigem?.rotulos?.[f.coluna]);
+    if (exibido && !nomes.rotulos[f.coluna]) nomes.rotulos[f.coluna] = exibido;
+    const alias = texto(destino.find((c) => c.nome === f.coluna)?.descricao);
+    if (alias && !nomes.aliases[f.coluna]) nomes.aliases[f.coluna] = alias;
+  }
+}
+
+/** Config do visual da drill com os filtros levados somados aos dele (E). */
+export const comFiltrosLevados = (config: any, levados: FiltroVisualDrill[]) =>
+  levados.length ? { ...config, filtrosVisual: combinarFiltros(filtrosDoConfig(config), levados) } : config;
 
 /** Pares de colunas que ligam a origem ao destino da drill. */
 export function paresDaDrill(drill: Drill, origem: ColunaInfo[], destino: ColunaInfo[], doItemUnico: string | null) {
@@ -120,8 +224,10 @@ function cabe(c: Cond, destino: ColunaInfo[]): Cond | null {
  * Condições da drill: as herdadas (se ela mantém os filtros) e as do item clicado.
  * `semLigacao` avisa quando o item não tem coluna em comum com a drill.
  */
-export function condicoesDaDrill(drill: Drill, pedido: PedidoDrill, origem: ColunaInfo[], destino: ColunaInfo[], categoria: string | null) {
+export function condicoesDaDrill(drill: Drill, pedido: PedidoDrill, origem: ColunaInfo[], destino: ColunaInfo[], categoria: string | null, configOrigem?: any) {
   const conds: Cond[] = [];
+  /** Nome das colunas filtradas pelo item clicado: Nome exibido no visual de origem, senão o alias da coluna de origem */
+  const rotulos: Record<string, string> = {};
   if (drill.manterFiltros) {
     for (const h of pedido.herdados) {
       const c = cabe(h as Cond, destino);
@@ -136,6 +242,8 @@ export function condicoesDaDrill(drill: Drill, pedido: PedidoDrill, origem: Colu
     for (const p of pares) {
       const c = condDoValor(p.para, pedido.item[p.de.nome]);
       if (!c) continue;
+      const nome = texto(configOrigem?.rotulos?.[p.de.nome]) ?? texto(p.de.descricao);
+      if (nome) rotulos[c.coluna] = nome;
       // O item clicado vale mais que o herdado na mesma coluna
       const i = conds.findIndex((x) => x.coluna === c.coluna);
       if (i >= 0) conds[i] = c;
@@ -143,7 +251,13 @@ export function condicoesDaDrill(drill: Drill, pedido: PedidoDrill, origem: Colu
     }
     semLigacao = !pares.length;
   }
-  return { conds, semLigacao };
+  /** Alias (descrição) de cada coluna filtrada no destino */
+  const aliases: Record<string, string> = {};
+  for (const c of conds) {
+    const nome = texto(destino.find((x) => x.nome === c.coluna)?.descricao);
+    if (nome) aliases[c.coluna] = nome;
+  }
+  return { conds, semLigacao, rotulos, aliases };
 }
 
 /** Confere as ligações manuais: só o Desenvolvedor cria; os outros perfis mantêm as que já estavam salvas. */

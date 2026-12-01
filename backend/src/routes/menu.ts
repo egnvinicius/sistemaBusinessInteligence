@@ -529,8 +529,8 @@ export async function rotasMenuAdmin(app: FastifyInstance) {
   app.delete('/paineis/:id', async (request, reply) => {
     const id = lerId(request.params, reply);
     if (!id) return;
-    // Os visuais do painel ficam na biblioteca de objetos como "sem uso"
-    await arquivarVisuais({ query }, id, null, request.user.sub);
+    // Os visuais do painel ficam na biblioteca de objetos como "sem uso" (a não ser que peça para excluir de vez)
+    if ((request.query as { manterVisuais?: string }).manterVisuais !== 'false') await arquivarVisuais({ query }, id, null, request.user.sub);
     const { rows } = await query('DELETE FROM paineis WHERE id = $1 RETURNING nome', [id]);
     if (!rows[0]) return reply.code(404).send({ erro: 'Painel não encontrado.' });
     await auditar(request, 'painel_excluido', { id, nome: rows[0].nome });

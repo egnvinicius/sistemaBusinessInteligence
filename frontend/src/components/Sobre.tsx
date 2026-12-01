@@ -5,9 +5,11 @@ import { Markdown } from './Markdown';
 
 interface DadosSobre {
   nome: string;
+  /** Linha abaixo do nome */
   informacoes: string | null;
   versao: string;
   dataVersao: string | null;
+  /** Linha de créditos, abaixo da data da versão */
   creditos: string | null;
   descricao: string | null;
 }
@@ -47,7 +49,7 @@ export function Sobre({ onFechar }: { onFechar: () => void }) {
         ) : (
           <>
             <p className="sobre-nome">{dados.nome}</p>
-              {dados.informacoes && <p className="sobre-informacoes">{dados.informacoes}</p>}
+            {dados.informacoes && <p className="sobre-informacoes">{dados.informacoes}</p>}
             <dl className="sobre-dados">
               <div>
                 <dt>Versão</dt>
@@ -58,7 +60,7 @@ export function Sobre({ onFechar }: { onFechar: () => void }) {
                 <dd>{dataLonga(dados.dataVersao)}</dd>
               </div>
             </dl>
-            {dados.creditos && <p className="sobre-creditos">{dados.creditos}</p>} 
+            {dados.creditos && <p className="sobre-creditos">{dados.creditos}</p>}
             {dados.descricao && (
               <div className="sobre-descricao">
                 <Markdown texto={dados.descricao} />

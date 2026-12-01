@@ -11,9 +11,9 @@ import { analisarFormula, escreverFormula, prepararCalculadas } from '../paineis
 import { parametrosUsados } from '../lib/sqlParametros.js';
 import { parametrosDoFiltro } from '../paineis/filtros.js';
 import { filtroResposta } from './catalogoPaineis.js';
-import { aplicarExpressoes, avaliarExpressoes, expressoesDoConfig, problemaNaExpressao } from '../paineis/expressoes.js';
+import { aplicarExpressoes, avaliarExpressoes, ehExpressao, expressoesDoConfig, problemaNaExpressao } from '../paineis/expressoes.js';
 import { filtrarPorConds, type Cond } from '../paineis/condicoes.js';
-import { acharDrill, AVISO_SEM_LIGACAO, condicoesDaDrill, ligacoesNovas, pedidoDrillSchema, tituloDaDrill, type DestinoDrill, type PedidoDrill } from '../paineis/drills.js';
+import { acharDrill, AVISO_SEM_LIGACAO, comFiltrosLevados, condicoesDaDrill, filtrosLevados, nomesDosLevados, type ColunaInfo, type FiltroVisualDrill, ligacoesNovas, pedidoDrillSchema, tituloDaDrill, type DestinoDrill, type PedidoDrill } from '../paineis/drills.js';
 import type { Drill } from '../paineis/visuais.js';
 
 /**
@@ -55,6 +55,10 @@ const montagemSchema = z.object({
   visuais: z.array(visualSchema).max(40, 'Use no máximo 40 visuais por painel.'),
   /** Ids dos visuais salvos que continuam no painel; os outros vão para a biblioteca como "sem uso" */
   mantidos: z.array(z.number().int().positive()).max(200).optional(),
+  /** Ids salvos tirados com "Excluir permanentemente": não vão para a biblioteca */
+  descartados: z.array(z.number().int().positive()).max(200).default([]),
+  /** Visuais ainda não salvos tirados com "Somente visual": vão para a biblioteca */
+  arquivar: z.array(visualSchema).max(40).default([]),
 });
 
 const previaSchema = z.object({
@@ -154,13 +158,16 @@ export interface ObjetoLinha {
   id: number;
   tipo: string;
   titulo: string;
-  consulta_id: number;
+  /** Objeto de painel (consulta) ou de análise (cubo) */
+  consulta_id: number | null;
+  cubo_id: number | null;
+  criado_por: number | null;
   config: any;
 }
 
 export async function carregarObjetos(ids: number[]): Promise<Map<number, ObjetoLinha>> {
   if (!ids.length) return new Map();
-  const { rows } = await query('SELECT id, tipo, titulo, consulta_id, config FROM objetos WHERE id = ANY($1::int[])', [[...new Set(ids)]]);
+  const { rows } = await query('SELECT id, tipo, titulo, consulta_id, cubo_id, criado_por, config FROM objetos WHERE id = ANY($1::int[])', [[...new Set(ids)]]);
   return new Map(rows.map((r) => [r.id, r as ObjetoLinha]));
 }
 
@@ -168,7 +175,7 @@ export async function carregarObjetos(ids: number[]): Promise<Map<number, Objeto
 async function destinoNoPainel(d: Drill): Promise<DestinoDrill | null> {
   if (d.objetoId) {
     const o = (await carregarObjetos([d.objetoId])).get(d.objetoId);
-    return o ? { tipo: o.tipo, titulo: tituloDaDrill(d, o), fonte: o.consulta_id, config: o.config } : null;
+    return o?.consulta_id ? { tipo: o.tipo, titulo: tituloDaDrill(d, o), fonte: o.consulta_id, config: o.config } : null;
   }
   if (d.visual?.consultaId) return { tipo: d.visual.tipo, titulo: tituloDaDrill(d), fonte: d.visual.consultaId, config: d.visual.config };
   return null;
@@ -209,6 +216,7 @@ export async function conferirDrills(perfil: string, visuais: { titulo: string; 
     if (d.objetoId) {
       const o = objetos.get(d.objetoId);
       if (!o) return { status: 400, erro: `"${de}": o objeto da drill "${tituloDaDrill(d)}" não existe mais. Escolha outro.` };
+      if (!o.consulta_id) return { status: 400, erro: `"${de}": a drill "${o.titulo}" é um objeto de análise (cubo); nos painéis, use um objeto de consulta.` };
       if (semConsulta(o.tipo)) return { status: 400, erro: `"${de}": a drill precisa ser um indicador, gráfico ou tabela.` };
       if (!d.titulo) d.titulo = o.titulo;
       cols = colunas.get(o.consulta_id);
@@ -234,17 +242,46 @@ export async function conferirDrills(perfil: string, visuais: { titulo: string; 
 
 /**
  * Drills antigas (cópia do visual dentro da drill) viram objetos da biblioteca ao salvar,
- * e a drill passa a apontar para eles.
+ * e a drill passa a apontar para eles (de consulta nos painéis, de cubo nas análises).
  */
+/**
+ * Objeto da biblioteca igual a esta definição (mesmo tipo, título, fonte e configuração).
+ * Os de cubo só valem se forem do mesmo dono. Serve para não criar cópias repetidas.
+ */
+export async function objetoIgual(
+  client: { query: typeof query },
+  v: { tipo: string; titulo: string; consultaId?: number | null; cuboId?: number | null; config: any },
+  usuarioId: number,
+): Promise<number | null> {
+  const consulta = v.consultaId ?? null;
+  const cubo = consulta ? null : (v.cuboId ?? null);
+  const { rows } = await client.query(
+    `SELECT id FROM objetos
+      WHERE tipo = $1::varchar AND titulo = $2::varchar AND consulta_id IS NOT DISTINCT FROM $3::int AND cubo_id IS NOT DISTINCT FROM $4::int
+        AND config = $5::jsonb AND ($4::int IS NULL OR criado_por = $6::int)
+      ORDER BY id LIMIT 1`,
+    [v.tipo, v.titulo, consulta, cubo, JSON.stringify(v.config ?? {}), usuarioId],
+  );
+  return rows[0]?.id ?? null;
+}
+
 export async function copiasParaObjetos(client: { query: typeof query }, config: any, usuarioId: number, origem: string) {
   for (const d of (config?.drills ?? []) as Drill[]) {
-    if (!d.visual?.consultaId) continue;
+    const consulta = d.visual?.consultaId ?? null;
+    const cubo = consulta ? null : (d.visual?.cuboId ?? null);
+    if (!d.visual || (!consulta && !cubo)) continue;
     await copiasParaObjetos(client, d.visual.config, usuarioId, origem);
-    const { rows } = await client.query(
-      `INSERT INTO objetos (tipo, titulo, consulta_id, config, origem, criado_por, atualizado_por) VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id`,
-      [d.visual.tipo, d.visual.titulo, d.visual.consultaId, JSON.stringify(d.visual.config), origem, usuarioId],
-    );
-    d.objetoId = rows[0].id;
+    // A mesma cópia em várias drills vira um objeto só
+    const igual = await objetoIgual(client, { ...d.visual, consultaId: consulta, cuboId: cubo }, usuarioId);
+    const id =
+      igual ??
+      (
+        await client.query(
+          `INSERT INTO objetos (tipo, titulo, consulta_id, cubo_id, config, origem, criado_por, atualizado_por) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id`,
+          [d.visual.tipo, d.visual.titulo, consulta, cubo, JSON.stringify(d.visual.config), origem.slice(0, 200), usuarioId],
+        )
+      ).rows[0].id;
+    d.objetoId = id;
     d.titulo = d.titulo || d.visual.titulo;
     delete d.visual;
   }
@@ -254,15 +291,35 @@ export async function copiasParaObjetos(client: { query: typeof query }, config:
  * Visuais tirados do painel (ou do painel excluído) ficam na biblioteca como "sem uso",
  * a não ser que um objeto igual já esteja lá.
  */
-export async function arquivarVisuais(client: { query: typeof query }, painelId: number, mantidos: number[] | null, usuarioId: number) {
+export async function arquivarVisuais(client: { query: typeof query }, painelId: number, mantidos: number[] | null, usuarioId: number, descartados: number[] = []) {
   await client.query(
     `INSERT INTO objetos (tipo, titulo, consulta_id, config, origem, criado_por, atualizado_por)
      SELECT v.tipo, v.titulo, v.consulta_id, v.config, left('Painel ' || p.nome, 200), $3, $3
        FROM painel_visuais v JOIN paineis p ON p.id = v.painel_id
-      WHERE v.painel_id = $1 AND ($2::int[] IS NULL OR NOT (v.id = ANY($2::int[])))
+      WHERE v.painel_id = $1 AND ($2::int[] IS NULL OR NOT (v.id = ANY($2::int[]))) AND NOT (v.id = ANY($4::int[]))
         AND NOT EXISTS (SELECT 1 FROM objetos o WHERE o.tipo = v.tipo AND o.titulo = v.titulo AND o.consulta_id = v.consulta_id AND o.config = v.config)
       ORDER BY v.id`,
-    [painelId, mantidos, usuarioId],
+    [painelId, mantidos, usuarioId, descartados],
+  );
+}
+
+/**
+ * Visual tirado da tela com "Somente visual" antes de ser salvo: entra direto na biblioteca
+ * (de consulta ou de cubo), a não ser que um objeto igual já exista.
+ */
+export async function arquivarDefinicao(
+  client: { query: typeof query },
+  v: { tipo: string; titulo: string; consultaId?: number | null; cuboId?: number | null; config: any },
+  usuarioId: number,
+  origem: string,
+) {
+  await copiasParaObjetos(client, v.config, usuarioId, origem);
+  await client.query(
+    `INSERT INTO objetos (tipo, titulo, consulta_id, cubo_id, config, origem, criado_por, atualizado_por)
+     SELECT $1::varchar, $2::varchar, $3::int, $4::int, $5::jsonb, $6::varchar, $7::int, $7::int
+      WHERE NOT EXISTS (SELECT 1 FROM objetos o WHERE o.tipo = $1::varchar AND o.titulo = $2::varchar AND o.consulta_id IS NOT DISTINCT FROM $3::int
+                          AND o.cubo_id IS NOT DISTINCT FROM $4::int AND o.config = $5::jsonb)`,
+    [v.tipo, v.titulo, v.consultaId ?? null, v.consultaId ? null : (v.cuboId ?? null), JSON.stringify(v.config), origem.slice(0, 200), usuarioId],
   );
 }
 
@@ -276,19 +333,23 @@ const categoriaDe = (config: any) => (typeof config?.categoria === 'string' ? co
 async function abrirDrillDoPainel(topo: { consultaId: number; config: any }, filtros: Filtro[], pedido: PedidoDrill) {
   const achada = await acharDrill(topo.config, topo.consultaId, pedido.caminho, destinoNoPainel);
   if (!achada) return { status: 404, erro: 'Drill não encontrada. Recarregue a página: o painel pode ter mudado.' };
-  const { drill, origem, destino: alvo } = achada;
-  const { rows } = await query('SELECT id, sql, colunas FROM consultas_painel WHERE id = ANY($1::int[])', [[origem.fonte, alvo.fonte]]);
+  const { drill, origem, destino: alvo, passos } = achada;
+  const fontes = [...new Set([topo.consultaId, ...passos.map((p) => p.destino.fonte)])];
+  const { rows } = await query('SELECT id, sql, colunas FROM consultas_painel WHERE id = ANY($1::int[])', [fontes]);
   const destino = rows.find((r) => r.id === alvo.fonte);
-  const colsOrigem = rows.find((r) => r.id === origem.fonte)?.colunas ?? [];
+  const colunasDe = (fonte: number) => (rows.find((r) => r.id === fonte)?.colunas ?? []) as ColunaInfo[];
   if (!destino) return { status: 404, erro: 'A consulta desta drill não existe mais.' };
-  const { conds, semLigacao } = condicoesDaDrill(drill, pedido, colsOrigem, destino.colunas, categoriaDe(origem.config));
+  const { conds, semLigacao, rotulos, aliases } = condicoesDaDrill(drill, pedido, colunasDe(origem.fonte), destino.colunas, categoriaDe(origem.config), origem.config);
   const semFiltros = pedido.semFiltros || !drill.manterFiltros;
+  // Filtros dos visuais de origem (os do visual clicado e os que ele recebeu) valem na drill
+  const levados = filtrosLevados(passos, colunasDe);
+  nomesDosLevados(levados, origem.config, destino.colunas, { rotulos, aliases });
   const [r] = await calcular(
-    [{ id: drill.id, tipo: alvo.tipo, titulo: alvo.titulo, consulta_id: destino.id, config: alvo.config, layout: null, sql: destino.sql, extras: conds }],
+    [{ id: drill.id, tipo: alvo.tipo, titulo: alvo.titulo, consulta_id: destino.id, config: comFiltrosLevados(alvo.config, levados), layout: null, sql: destino.sql, extras: conds }],
     semFiltros ? [] : filtros,
     semFiltros ? {} : pedido.filtros,
   );
-  return { resposta: respostaDrill({ id: drill.id, ...alvo }, r, conds, semFiltros, semLigacao) };
+  return { resposta: respostaDrill({ id: drill.id, ...alvo }, r, conds, semFiltros, semLigacao, { rotulos, aliases, levados }) };
 }
 
 export function respostaDrill(
@@ -297,6 +358,7 @@ export function respostaDrill(
   conds: Cond[],
   semFiltros: boolean,
   semLigacao: boolean,
+  nomes: { rotulos: Record<string, string>; aliases: Record<string, string>; levados?: FiltroVisualDrill[] } = { rotulos: {}, aliases: {} },
 ) {
   const dados = r.dados && semLigacao ? { ...r.dados, aviso: r.dados.aviso ? `${r.dados.aviso} ${AVISO_SEM_LIGACAO}` : AVISO_SEM_LIGACAO } : r.dados;
   return {
@@ -309,6 +371,11 @@ export function respostaDrill(
     geradoEm: r.geradoEm,
     /** Para as drills desta drill: condições a herdar e se os filtros do painel saíram */
     herdados: conds,
+    /** Nome das colunas filtradas pelo item (Nome exibido na origem) e alias de cada coluna filtrada */
+    rotulos: nomes.rotulos,
+    aliases: nomes.aliases,
+    /** Filtros dos visuais de origem que também valem nesta drill (só para mostrar; exec= aparece como expressão) */
+    filtrosOrigem: (nomes.levados ?? []).map((f) => ({ ...f, valor: ehExpressao(f.valor) ? 'exec=' : f.valor })),
     semFiltros,
   };
 }
@@ -432,7 +499,7 @@ export async function rotasPaineis(app: FastifyInstance) {
     if (existe[0].analise_id) {
       return reply.code(409).send({ erro: 'Este painel mostra uma análise publicada: os gráficos são alterados na própria análise, pelo dono dela.' });
     }
-    const semPermissao = await conferirExpressoes(request.user.perfil, id, d.visuais.map((v) => v.config));
+    const semPermissao = await conferirExpressoes(request.user.perfil, id, [...d.visuais, ...d.arquivar].map((v) => v.config));
     if (semPermissao) return reply.code(403).send({ erro: semPermissao });
     const problemaDrill = await conferirDrills(request.user.perfil, d.visuais);
     if (problemaDrill) return reply.code(problemaDrill.status).send({ erro: problemaDrill.erro });
@@ -455,7 +522,8 @@ export async function rotasPaineis(app: FastifyInstance) {
     try {
       await client.query('BEGIN');
       await client.query('DELETE FROM painel_filtros WHERE painel_id = $1', [id]);
-      if (d.mantidos) await arquivarVisuais(client, id, d.mantidos, request.user.sub);
+      if (d.mantidos) await arquivarVisuais(client, id, d.mantidos, request.user.sub, d.descartados);
+      for (const v of d.arquivar) await arquivarDefinicao(client, v, request.user.sub, `Painel ${existe[0].nome}`);
       await client.query('DELETE FROM painel_visuais WHERE painel_id = $1', [id]);
       for (const v of d.visuais) await copiasParaObjetos(client, v.config, request.user.sub, `Drill do painel ${existe[0].nome}`);
       if (filtrosIds.length) {
@@ -532,6 +600,8 @@ export async function rotasPaineis(app: FastifyInstance) {
     painelId: z.coerce.number().int().positive().optional(),
     /** Origem: só os visuais desta consulta */
     consultaId: z.coerce.number().int().positive().optional(),
+    /** Escolhendo o visual de uma drill: o visual igual a um objeto da biblioteca aparece só como objeto */
+    drill: z.enum(['1', '0']).default('0'),
   });
   app.get('/montagem/objetos', { preHandler: somenteAdmin }, async (request, reply) => {
     const d = validar(objetosSchema, request.query, reply);
@@ -558,7 +628,7 @@ export async function rotasPaineis(app: FastifyInstance) {
               EXISTS (SELECT 1 FROM painel_visuais v WHERE jsonb_path_exists(v.config, 'strict $.**.objetoId ? (@ == $id)', jsonb_build_object('id', o.id)))
            OR EXISTS (SELECT 1 FROM objetos x WHERE jsonb_path_exists(x.config, 'strict $.**.objetoId ? (@ == $id)', jsonb_build_object('id', o.id))) AS "emUso"
          FROM objetos o JOIN consultas_painel c ON c.id = o.consulta_id
-        WHERE ($1::text IS NULL OR o.tipo = $1) AND ($3::int IS NULL OR o.consulta_id = $3)
+        WHERE o.consulta_id IS NOT NULL AND ($1::text IS NULL OR o.tipo = $1) AND ($3::int IS NULL OR o.consulta_id = $3)
           AND (${semAcento('o.titulo')} LIKE $2 OR (o.tipo = 'texto' AND ${semAcento("o.config->>'texto'")} LIKE $2) OR ${semAcento('c.nome')} LIKE $2 OR 'biblioteca' LIKE $2)
         ORDER BY LOWER(o.titulo), o.id
         LIMIT 60`,
@@ -592,9 +662,14 @@ export async function rotasPaineis(app: FastifyInstance) {
         temExec: expressoesDoConfig(r.config).length > 0,
       };
     });
+    // Na escolha da drill, o visual igual a um objeto da biblioteca aparece só uma vez (como objeto): escolher um ou outro dá no mesmo.
+    // Em "Incluir visual existente" os dois continuam, porque o do painel traz os filtros dele junto.
+    const assinatura = (v: { tipo: string; titulo: string; consultaId: number; config: any }) => JSON.stringify([v.tipo, v.titulo, v.consultaId, v.config ?? {}]);
+    const naBiblioteca = new Set(daBiblioteca.map(assinatura));
+    const unicos = d.drill === '1' ? dosPaineis.filter((r) => !naBiblioteca.has(assinatura(r))) : dosPaineis;
     // Primeiro os deste painel, depois a biblioteca, depois os outros painéis
-    const deste = dosPaineis.filter((r) => r.painelId === d.painelId);
-    return [...deste, ...daBiblioteca, ...dosPaineis.filter((r) => r.painelId !== d.painelId)];
+    const deste = unicos.filter((r) => r.painelId === d.painelId);
+    return [...deste, ...daBiblioteca, ...unicos.filter((r) => r.painelId !== d.painelId)];
   });
 
   /** Abre uma drill de um visual ainda não salvo (testar no montador). */

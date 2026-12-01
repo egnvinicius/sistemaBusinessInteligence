@@ -3691,6 +3691,19 @@ body {
 .colunas-tabela.com-formato.com-total {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.8fr);
 }
+/* Tabela agrupada: um ajuste a mais por coluna (Agrupar por / resumo). O nome da coluna
+   fica numa linha própria e os quatro ajustes embaixo, para caber no painel do editor. */
+.colunas-tabela.com-formato.com-total.com-agrupar {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: 0.25rem;
+}
+.colunas-tabela.com-agrupar > .colunas-tabela-cab:first-child {
+  display: none;
+}
+.colunas-tabela.com-agrupar .colunas-tabela-linha .form-check {
+  grid-column: 1 / -1;
+  margin-top: 0.4rem;
+}
 
 /* Lista de opções dos seletores múltiplos (filtros): altura limitada, com barra de rolagem */
 .form-multi-select-options {
@@ -3887,6 +3900,9 @@ body {
 }
 .drill-filtros li span {
   color: var(--cui-secondary-color);
+}
+.drill-filtros li.do-visual {
+  background: var(--cui-tertiary-bg);
 }
 .drill-filtros li.sem {
   border-style: dashed;
@@ -4337,6 +4353,10 @@ body {
 }
 .sobre-dados {
   margin-top: 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 1.5rem;
+  margin: 0;
 }
 .sobre-dados dt {
   font-size: 0.8rem;
@@ -4351,4 +4371,9 @@ body {
   margin-top: 1rem;
   padding-top: 1rem;
   border-top: 1px solid var(--cui-border-color);
+}
+
+/* Objetos: locais onde o objeto é usado, um por linha */
+.lista-usos li + li {
+  margin-top: 0.15rem;
 }

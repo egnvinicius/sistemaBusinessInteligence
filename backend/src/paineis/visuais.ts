@@ -196,6 +196,10 @@ export const configPorTipo = {
     destaques: z.array(destaqueSchema).max(30).default([]),
     /** Linha de total no fim da tabela: { coluna: soma | media | minimo | maximo | contagem } */
     totais: z.record(coluna, z.enum(['soma', 'media', 'minimo', 'maximo', 'contagem'])).default({}),
+    /** Agrupar linhas iguais: as colunas sem resumo agrupam, as com resumo são calculadas em cada grupo */
+    agrupar: z.boolean().default(false),
+    /** Resumo de cada coluna quando agrupa: { coluna: soma | media | minimo | maximo | contagem | distintos } */
+    resumos: z.record(coluna, z.enum(['soma', 'media', 'minimo', 'maximo', 'contagem', 'distintos'])).default({}),
     formato,
     ...titulo,
   }),
@@ -326,6 +330,12 @@ export function conferirColunas(v: Visual, colunas: { nome: string; tipo: string
       else if (c.colunas.length && !c.colunas.includes(n)) problemas.push(`o total usa a coluna "${n}", que não está marcada para aparecer na tabela`);
       else if (t !== 'contagem') problemas.push(precisaNumero(n, false));
     }
+    if (c.agrupar)
+      for (const [n, t] of Object.entries(c.resumos ?? {})) {
+        if (!existe(n)) problemas.push(`o agrupamento resume a coluna "${n}", que não existe na consulta`);
+        else if (c.colunas.length && !c.colunas.includes(n)) problemas.push(`o agrupamento resume a coluna "${n}", que não está marcada para aparecer na tabela`);
+        else if (t !== 'contagem' && t !== 'distintos') problemas.push(precisaNumero(n, false));
+      }
   }
   (c.filtrosVisual ?? []).forEach((f: any, i: number) => {
     if (agregadas.has(f.coluna)) problemas.push(semAgregada(f.coluna, 'em filtro'));
@@ -358,6 +368,63 @@ function agregar(valores: unknown[], tipo: string): number | null {
     default:
       return nums.reduce((a, b) => a + b, 0);
   }
+}
+
+/* ---------- Tabela agrupada ---------- */
+
+export type ResumoColuna = 'soma' | 'media' | 'minimo' | 'maximo' | 'contagem' | 'distintos' | 'formula';
+
+/** Resumo válido para a coluna: só números somam, fazem média, mínimo e máximo; nas outras vira contagem */
+export function resumoDaColuna(resumo: string | undefined, tipo: string): ResumoColuna | null {
+  if (!resumo) return null;
+  if (resumo === 'contagem' || resumo === 'distintos') return resumo;
+  return tipo === 'numero' ? (resumo as ResumoColuna) : 'contagem';
+}
+
+const chaveDoValor = (v: unknown) => (v instanceof Date ? `d${v.getTime()}` : v === null || v === undefined ? 'n' : `${typeof v}:${String(v)}`);
+
+function compararValores(a: unknown, b: unknown) {
+  const vazioA = a === null || a === undefined || a === '';
+  const vazioB = b === null || b === undefined || b === '';
+  if (vazioA || vazioB) return vazioA === vazioB ? 0 : vazioA ? 1 : -1;
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  if (a instanceof Date && b instanceof Date) return a.getTime() - b.getTime();
+  return colecao.compare(String(a), String(b));
+}
+
+/** Uma linha por combinação das colunas sem resumo, em ordem crescente delas */
+function agruparLinhas(
+  L: Record<string, unknown>[],
+  nomes: string[],
+  resumo: (n: string) => ResumoColuna | null,
+  formula: (n: string, linhas: Record<string, unknown>[]) => number | null,
+) {
+  const chaves = nomes.filter((n) => !resumo(n));
+  const grupos = new Map<string, Record<string, unknown>[]>();
+  for (const l of L) {
+    const k = chaves.map((n) => chaveDoValor(l[n])).join('|');
+    const g = grupos.get(k);
+    if (g) g.push(l);
+    else grupos.set(k, [l]);
+  }
+  const linhas = [...grupos.values()].map((ls) =>
+    Object.fromEntries(
+      nomes.map((n) => {
+        const t = resumo(n);
+        if (!t) return [n, ls[0][n]];
+        if (t === 'formula') return [n, formula(n, ls)];
+        if (t === 'distintos') return [n, new Set(ls.map((l) => l[n]).filter((v) => v !== null && v !== undefined).map(chaveDoValor)).size];
+        return [n, agregar(ls.map((l) => l[n]), t)];
+      }),
+    ),
+  );
+  return linhas.sort((a, b) => {
+    for (const n of chaves) {
+      const d = compararValores(a[n], b[n]);
+      if (d) return d;
+    }
+    return 0;
+  });
 }
 
 const colecao = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
@@ -454,17 +521,26 @@ export function calcularVisual(v: Visual, rOriginal: ResultadoConsulta) {
     }
     case 'tabela': {
       const nomes: string[] = c.colunas.length ? c.colunas : r.colunas.map((x) => x.nome);
-      const colunas = nomes.map((n) => r.colunas.find((x) => x.nome === n) ?? { nome: n, tipo: 'texto' as const });
-      const visiveis = L.slice(0, 1000);
+      const tipoBase = (n: string) => r.colunas.find((x) => x.nome === n)?.tipo ?? ('texto' as const);
+      // Agrupando: uma linha por combinação das colunas sem resumo; as com resumo são calculadas no grupo
+      const resumo = c.agrupar ? (n: string) => (agregadas.has(n) ? 'formula' : resumoDaColuna(c.resumos?.[n], tipoBase(n))) : () => null;
+      const colunas = nomes.map((n) => {
+        const x = r.colunas.find((k) => k.nome === n) ?? { nome: n, tipo: 'texto' as const };
+        return resumo(n) ? { ...x, tipo: 'numero' as const } : x;
+      });
+      const base = c.agrupar ? agruparLinhas(L, nomes, resumo, (n, ls) => valorDe(n, ls)) : L;
+      const visiveis = base.slice(0, 1000);
       const estilos = aplicarDestaques(visiveis, nomes, c.destaques ?? []);
       return {
         colunas,
         linhas: visiveis.map((l) => nomes.map((n) => l[n] ?? null)),
         estilos: estilos.some(Boolean) ? estilos : undefined,
         marcador: (c.destaques ?? []).some((d: any) => d.alvo === 'marcador'),
-        totais: totaisDaTabela(c.totais, nomes, L),
-        total: L.length,
-        aviso: L.length > 1000 ? 'Mostrando as primeiras 1.000 linhas.' : aviso,
+        // O total é o das linhas da tabela (agrupadas, quando agrupa), sobre todas e não só as 1.000 mostradas
+        totais: totaisDaTabela(c.totais, nomes, base),
+        total: base.length,
+        agrupada: c.agrupar ? nomes.filter((n) => resumo(n)) : undefined,
+        aviso: base.length > 1000 ? 'Mostrando as primeiras 1.000 linhas.' : aviso,
       };
     }
   }

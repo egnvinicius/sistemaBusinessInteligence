@@ -48,6 +48,8 @@ export interface DadosTabela {
   marcador?: boolean;
   /** Linha de total: valor de cada coluna com total (sobre todas as linhas filtradas) */
   totais?: Record<string, number | null>;
+  /** Tabela agrupada: colunas que são resumo (soma, contagem...) e não agrupam */
+  agrupada?: string[];
   total: number;
   aviso: string | null;
 }
@@ -360,7 +362,15 @@ function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carreg
             rotulos={config.rotulos}
             formatos={config.formatos}
             tipoTotal={config.totais}
-            aoClicarLinha={comDrill ? (l) => onItem!(Object.fromEntries((dados as DadosTabela).colunas.map((c, j) => [c.nome, l[j]]))) : undefined}
+            aoClicarLinha={
+              comDrill
+                ? (l) => {
+                    // Tabela agrupada: a drill filtra pelas colunas que agrupam (os resumos não são valores das linhas)
+                    const resumos = new Set((dados as DadosTabela).agrupada ?? []);
+                    onItem!(Object.fromEntries((dados as DadosTabela).colunas.flatMap((c, j) => (resumos.has(c.nome) ? [] : [[c.nome, l[j]]]))));
+                  }
+                : undefined
+            }
           />
         ) : verTabela ? (
           <TabelaDoGrafico tipo={tipo} d={dados} formato={formato} config={config} />

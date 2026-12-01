@@ -4,6 +4,7 @@ import GridLayout, { type Layout } from 'react-grid-layout';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import {
+  CFormCheck,
   CAlert,
   CBreadcrumb,
   CBreadcrumbItem,
@@ -44,9 +45,9 @@ import { useTituloPagina } from '../../contexts/AparenciaContext';
 import { BarraFiltros, type ValoresFiltros } from '../../components/paineis/BarraFiltros';
 import { EditorFiltrosVisual } from '../../components/paineis/EditorFiltrosVisual';
 import { IncluirExistente, type ObjetoExistente } from '../../components/paineis/IncluirExistente';
-import { EditorDrills, JanelaDrill, TIPOS_DRILL, type TipoDrill, type RespostaDrill } from '../../components/paineis/Drills';
-import { useAuth } from '../../contexts/AuthContext';
-import { ehDesenvolvedor } from '../../types';
+import { JanelaDrill, type RespostaDrill } from '../../components/paineis/Drills';
+import { DrillsComObjetos } from '../../components/paineis/ObjetosPainel';
+import { ModalRemover, type ModoRemover } from '../../components/paineis/ModalRemover';
 import { useMenuContexto, visualDoAlvo, type ItemMenu } from '../../components/MenuContexto';
 import { alturaParaImagem } from '../../lib/ajusteImagem';
 import { aplicarComCalculadas, unificarCalculadas } from '../../lib/calculadasCompartilhadas';
@@ -166,8 +167,11 @@ export function AnalisePage() {
   const [filtrando, setFiltrando] = useState<VisualMontagem | null>(null);
   const [incluindo, setIncluindo] = useState(false);
   const [drillsDe, setDrillsDe] = useState<VisualMontagem | null>(null);
+  const [removendo, setRemovendo] = useState<VisualMontagem | null>(null);
+  const [manterVisuais, setManterVisuais] = useState(true);
+  /** Visuais tirados com "Somente visual" desde o último salvar: vão para a biblioteca de objetos */
+  const [arquivar, setArquivar] = useState<VisualMontagem[]>([]);
   const [testando, setTestando] = useState<{ v: VisualMontagem; item: Record<string, unknown> } | null>(null);
-  const { usuario } = useAuth();
   const campoPedido = useRef<HTMLTextAreaElement>(null);
   // Em telas estreitas os visuais ficam empilhados (sem arrastar)
   const [estreita, setEstreita] = useState(() => window.matchMedia('(max-width: 767.98px)').matches);
@@ -275,7 +279,7 @@ export function AnalisePage() {
   const alterar = (fn: (v: VisualMontagem[]) => VisualMontagem[]) => {
     setVisuais((a) => unificarCalculadas(fn(a)));
     setAlterado(true);
-  };  /** Deixa o quadro da imagem com a proporção dela, mantendo a largura */
+  }; /** Deixa o quadro da imagem com a proporção dela, mantendo a largura */
   const ajustarImagem = async (v: VisualMontagem) => {
     try {
       const h = await alturaParaImagem(v, larguraGrade);
@@ -298,12 +302,19 @@ export function AnalisePage() {
       },
     ]);
   /** Remove o visual, com "Reverter" no aviso para o caso de engano */
-  const remover = (v: VisualMontagem) => {
+  const remover = (v: VisualMontagem) => setRemovendo(v);
+  /** "Somente visual": sai da análise e vai para a biblioteca de objetos ao salvar; "Excluir permanentemente": some de vez */
+  const confirmarRemocao = (v: VisualMontagem, modo: ModoRemover) => {
+    setRemovendo(null);
     const pos = visuais.findIndex((x) => x.chave === v.chave);
     alterar((a) => a.filter((x) => x.chave !== v.chave));
-    avisar(`"${v.titulo || 'Visual'}" removido.`, 'info', {
+    if (modo === 'visual') setArquivar((l) => [...l, v]);
+    avisar(modo === 'visual' ? `"${v.titulo || 'Visual'}" tirado da análise (continua em Objetos ao salvar).` : `"${v.titulo || 'Visual'}" excluído.`, 'info', {
       rotulo: 'Reverter',
-      executar: () => alterar((a) => (a.some((x) => x.chave === v.chave) ? a : [...a.slice(0, pos), v, ...a.slice(pos)])),
+      executar: () => {
+        setArquivar((l) => l.filter((x) => x.chave !== v.chave));
+        alterar((a) => (a.some((x) => x.chave === v.chave) ? a : [...a.slice(0, pos), v, ...a.slice(pos)]));
+      },
     });
   };
 
@@ -316,7 +327,9 @@ export function AnalisePage() {
       ? [
           { rotulo: `Editar "${v.titulo}"`, icone: cilPencil, acao: () => setEditando(v) },
           ...(v.tipo !== 'imagem' && v.tipo !== 'texto' ? [{ rotulo: 'Filtros só deste visual', icone: cilFilter, acao: () => setFiltrando(v) }] : []),
-          ...(v.tipo !== 'imagem' && v.tipo !== 'texto' ? [{ rotulo: `Drills${v.config.drills?.length ? ` (${v.config.drills.length})` : ''}…`, icone: cilLayers, acao: () => setDrillsDe(v) }] : []),
+          ...(v.tipo !== 'imagem' && v.tipo !== 'texto'
+            ? [{ rotulo: `Drills${v.config.drills?.length ? ` (${v.config.drills.length})` : ''}…`, icone: cilLayers, acao: () => setDrillsDe(v) }]
+            : []),
           ...(v.tipo === 'imagem' && v.config.imagem ? [{ rotulo: 'Ajustar a altura à imagem', icone: cilResizeHeight, acao: () => ajustarImagem(v) }] : []),
           { rotulo: 'Duplicar', icone: cilCopy, acao: () => duplicar(v) },
           { rotulo: 'Remover', icone: cilTrash, perigo: true, acao: () => remover(v) },
@@ -341,7 +354,6 @@ export function AnalisePage() {
       : [];
     return [...doVisual, ...daAnalise.map((x, i) => (i === 0 && doVisual.length ? { ...x, separar: true } : x))];
   });
-
 
   const mudarModelo = <T,>(set: (fn: (x: T) => T) => void, fn: (x: T) => T) => {
     set(fn);
@@ -416,9 +428,13 @@ export function AnalisePage() {
         pedido: `Começar a partir do painel "${p.nome}"`,
         mensagem: `Trouxe ${copias.length} ${copias.length === 1 ? 'visual' : 'visuais'} do painel. Agora é só pedir os ajustes, por exemplo "troque por cliente" ou "só o último trimestre".`,
         avisos: [
-          ...(p.foraDoCubo ? [`${p.foraDoCubo} ${p.foraDoCubo === 1 ? 'visual do painel usa' : 'visuais do painel usam'} dados que não estão neste cubo e ficaram de fora.`] : []),
+          ...(p.foraDoCubo
+            ? [`${p.foraDoCubo} ${p.foraDoCubo === 1 ? 'visual do painel usa' : 'visuais do painel usam'} dados que não estão neste cubo e ficaram de fora.`]
+            : []),
           ...(p.semExpressao.length
-            ? [`${p.semExpressao.map((t) => `"${t}"`).join(', ')}: o filtro calculado (exec=) do painel não vale nas análises e foi retirado, por isso o número pode ser diferente do painel. Peça à IA o filtro que você precisa.`]
+            ? [
+                `${p.semExpressao.map((t) => `"${t}"`).join(', ')}: o filtro calculado (exec=) do painel não vale nas análises e foi retirado, por isso o número pode ser diferente do painel. Peça à IA o filtro que você precisa.`,
+              ]
             : []),
         ],
       },
@@ -487,15 +503,27 @@ export function AnalisePage() {
     setSalvando(true);
     setErro(null);
     try {
-      const corpo = { nome: nome.trim() || `Análise de ${modelo.cubos[0]?.nome}`, ...definicao(visuais) };
+      const corpo = {
+        nome: nome.trim() || `Análise de ${modelo.cubos[0]?.nome}`,
+        ...definicao(visuais),
+        // Só os que têm cubo da análise e título (os ainda vazios não vão para a biblioteca)
+        arquivar: corpoVisuais(arquivar.filter((v) => cubosIds.includes(v.consultaId) && (v.titulo.trim() || semConsulta(v.tipo)))),
+      };
+      // As drills antigas (cópias) voltam apontando para objetos: a tela passa a usar a versão salva
+      const atualizar = (salvos?: { config: Record<string, any> }[]) => {
+        setArquivar([]);
+        if (salvos?.length === visuais.length) setVisuais((vs) => vs.map((v, i) => (vs.length === salvos.length ? { ...v, config: salvos[i].config } : v)));
+      };
       if (nova) {
         const r = await api.post('/analises', corpo);
+        atualizar(r.data.visuais);
         setAlterado(false);
         avisar('Análise salva em Minhas análises.');
         navigate(`/analises/${r.data.id}`, { replace: true });
         return r.data.id;
       }
-      await api.put(`/analises/${id}`, corpo);
+      const r = await api.put(`/analises/${id}`, corpo);
+      atualizar(r.data.visuais);
       setAlterado(false);
       avisar('Análise salva.');
       return Number(id);
@@ -536,6 +564,24 @@ export function AnalisePage() {
     [modelo],
   );
 
+  // As drills podem usar objetos de outros cubos liberados: carrega a lista ao abrir
+  useEffect(() => {
+    if (!drillsDe || cubosLiberados) return;
+    api
+      .get<CuboInfo[]>('/analises/cubos')
+      .then((r) => setCubosLiberados(r.data))
+      .catch(() => undefined);
+  }, [drillsDe, cubosLiberados]);
+
+  /** Cubos para as drills (os da análise e os liberados, com as colunas): objetos de outros cubos entram na análise ao usar */
+  const fontesDrill: ConsultaResumo[] = useMemo(() => {
+    const mapa = new Map<number, ConsultaResumo>();
+    for (const c of [...(modelo?.cubos ?? []), ...(cubosLiberados ?? [])]) {
+      if (!mapa.has(c.id)) mapa.set(c.id, { id: c.id, nome: c.nome, descricao: c.descricao, colunas: c.colunas, parametros: [] });
+    }
+    return [...mapa.values()];
+  }, [modelo, cubosLiberados]);
+
   /** Prévia de um visual (editor manual) com os filtros escolhidos na análise. */
   const buscarPrevia = useCallback(
     async (v: { tipo: string; titulo: string; config: Record<string, any>; layout: any; consultaId?: number }) => {
@@ -575,16 +621,21 @@ export function AnalisePage() {
   /** Busca e prévia dos visuais das análises do usuário (Incluir existente e drills) */
   const buscarObjetos = async (texto: string, tipo: string, origem: number | '' = ''): Promise<ObjetoAnalise[]> => {
     const r = await api.get('/analises/objetos', { params: { busca: texto, tipo: tipo || undefined, analiseId: id } });
-    return r.data.filter((o: any) => !origem || o.cuboId === origem).map((o: any) => ({
-      ...o,
-      origem: String(o.analiseId) === id ? `${o.analiseNome} (esta análise)` : o.analiseNome,
-      detalhe: o.tipo === 'imagem' ? 'Imagem' : o.tipo === 'texto' ? 'Texto' : o.cuboNome,
-    }));
+    return r.data
+      .filter((o: any) => !origem || o.cuboId === origem)
+      .map((o: any) => ({
+        ...o,
+        origem: String(o.analiseId) === id ? `${o.analiseNome} (esta análise)` : o.analiseNome,
+        detalhe: o.tipo === 'imagem' ? 'Imagem' : o.tipo === 'texto' ? 'Texto' : o.cuboNome,
+      }));
   };
   const previaObjeto = async (o: ObjetoAnalise) => {
     // Calcula no cubo de origem, sem os filtros do topo desta análise
     const cuboId = semConsulta(o.tipo) ? cubos[0].id : o.cuboId;
-    const r = await api.post('/analises/dados', { cubos: [cuboId], visuais: [{ cuboId, tipo: o.tipo, titulo: o.titulo, config: o.config, layout: { x: 0, y: 0, w: 6, h: 4 } }] });
+    const r = await api.post('/analises/dados', {
+      cubos: [cuboId],
+      visuais: [{ cuboId, tipo: o.tipo, titulo: o.titulo, config: o.config, layout: { x: 0, y: 0, w: 6, h: 4 } }],
+    });
     return { dados: r.data.visuais[0]?.dados as DadosVisual | undefined, erro: r.data.visuais[0]?.erro as string | undefined };
   };
 
@@ -614,7 +665,7 @@ export function AnalisePage() {
               Excluir
             </CButton>
           )}
-          {(
+          {
             <CButton
               color="secondary"
               variant="outline"
@@ -625,8 +676,14 @@ export function AnalisePage() {
               <CIcon icon={cilShareBoxed} className="me-1" />
               {painel ? (painel.visibilidade === 'subgrupo' ? 'Publicado no menu' : 'No meu menu') : 'Publicar como painel'}
             </CButton>
-          )}
-          <CButton color="secondary" variant="outline" disabled={!visuais.length || salvando} onClick={visualizar} title="Ver só os gráficos, com os filtros no topo e tela cheia">
+          }
+          <CButton
+            color="secondary"
+            variant="outline"
+            disabled={!visuais.length || salvando}
+            onClick={visualizar}
+            title="Ver só os gráficos, com os filtros no topo e tela cheia"
+          >
             <CIcon icon={cilScreenDesktop} className="me-1" />
             {nova || alterado ? 'Salvar e visualizar' : 'Visualizar'}
           </CButton>
@@ -642,7 +699,14 @@ export function AnalisePage() {
           <section className="analise-cubo">
             <div className="analise-cubos-titulo">
               <h2>{variosCubos ? 'Dados da análise' : cubos[0]?.nome}</h2>
-              <CButton color="secondary" variant="ghost" size="sm" onClick={abrirCubos} disabled={cubos.length >= MAX_CUBOS} title="Juntar outro cubo a esta análise">
+              <CButton
+                color="secondary"
+                variant="ghost"
+                size="sm"
+                onClick={abrirCubos}
+                disabled={cubos.length >= MAX_CUBOS}
+                title="Juntar outro cubo a esta análise"
+              >
                 <CIcon icon={cilPlus} className="me-1" />
                 Cubo
               </CButton>
@@ -744,7 +808,9 @@ export function AnalisePage() {
                           )}
                           <button
                             type="button"
-                            onClick={() => setLigando({ a: { cuboId: a.id, coluna: a.colunas[0]?.nome ?? '' }, b: { cuboId: b.id, coluna: b.colunas[0]?.nome ?? '' } })}
+                            onClick={() =>
+                              setLigando({ a: { cuboId: a.id, coluna: a.colunas[0]?.nome ?? '' }, b: { cuboId: b.id, coluna: b.colunas[0]?.nome ?? '' } })
+                            }
                           >
                             Ligar
                           </button>
@@ -803,7 +869,11 @@ export function AnalisePage() {
                   ref={campoPedido}
                   rows={3}
                   aria-label="O que você quer ver?"
-                  placeholder={visuais.length ? 'Peça mudanças: "troque a pizza por barras", "adicione filtro de mês"…' : 'O que você quer ver? Ex.: faturamento por mês e por filial'}
+                  placeholder={
+                    visuais.length
+                      ? 'Peça mudanças: "troque a pizza por barras", "adicione filtro de mês"…'
+                      : 'O que você quer ver? Ex.: faturamento por mês e por filial'
+                  }
                   value={pedido}
                   maxLength={2000}
                   onChange={(e) => setPedido(e.target.value)}
@@ -856,8 +926,8 @@ export function AnalisePage() {
             <div className="analise-vazia">
               <h2>Comece pelo pedido à IA</h2>
               <p>
-                Descreva ao lado o que você quer ver usando as colunas do cubo, ou parta de um painel pronto e peça os ajustes. Os gráficos aparecem aqui, e você
-                pode arrastar, redimensionar e ajustar cada um.
+                Descreva ao lado o que você quer ver usando as colunas do cubo, ou parta de um painel pronto e peça os ajustes. Os gráficos aparecem aqui, e
+                você pode arrastar, redimensionar e ajustar cada um.
               </p>
               <div className="d-flex flex-wrap justify-content-center gap-2">
                 <CButton color="primary" variant="outline" onClick={abrirPaineis}>
@@ -893,79 +963,85 @@ export function AnalisePage() {
             <>
               <div ref={refGrade} className="montador-grade analise-grade">
                 {larguraGrade > 0 && (
-                <GridLayout
-                  width={larguraGrade}
-                  layout={layout}
-                  cols={COLUNAS}
-                  rowHeight={alturaDaLinha(larguraGrade)}
-                  margin={[espacoDaGrade(larguraGrade), espacoDaGrade(larguraGrade)]}
-                  containerPadding={[0, 0]}
-                  draggableHandle=".montador-arrastar"
-                  onLayoutChange={aoMoverGrade}
-                  compactType="vertical"
-                  resizeHandles={['se']}
-                >
-                  {visuais.map((v) => (
-                    <div key={v.chave} className="montador-item" data-visual={v.chave}>
-                      <div className="montador-ferramentas">
-                        {variosCubos && <span className="montador-cubo" title={`Dados de ${nomeCubo(v.consultaId)}`}>{nomeCubo(v.consultaId)}</span>}
-                        <button type="button" className="montador-arrastar" title="Arrastar para mover" aria-label={`Mover ${v.titulo}`}>
-                          <CIcon icon={cilMove} />
-                        </button>
-                        <button type="button" title="Configurar" aria-label={`Configurar ${v.titulo}`} onClick={() => setEditando(v)}>
-                          <CIcon icon={cilPencil} />
-                        </button>
-                        {!semConsulta(v.tipo) && <button
-                          type="button"
-                          title="Filtros só deste visual"
-                          aria-label={`Filtros de ${v.titulo}`}
-                          className={v.config.filtrosVisual?.length ? 'com-filtro' : undefined}
-                          onClick={() => setFiltrando(v)}
-                        >
-                          <CIcon icon={cilFilter} />
-                          {v.config.filtrosVisual?.length > 0 && <span className="montador-contagem">{v.config.filtrosVisual.length}</span>}
-                        </button>}
-                        {!semConsulta(v.tipo) && (
-                          <button
-                            type="button"
-                            title="Drills: visuais que abrem a partir deste"
-                            aria-label={`Drills de ${v.titulo}`}
-                            className={v.config.drills?.length ? 'com-filtro' : undefined}
-                            onClick={() => setDrillsDe(v)}
-                          >
-                            <CIcon icon={cilLayers} />
-                            {v.config.drills?.length > 0 && <span className="montador-contagem">{v.config.drills.length}</span>}
+                  <GridLayout
+                    width={larguraGrade}
+                    layout={layout}
+                    cols={COLUNAS}
+                    rowHeight={alturaDaLinha(larguraGrade)}
+                    margin={[espacoDaGrade(larguraGrade), espacoDaGrade(larguraGrade)]}
+                    containerPadding={[0, 0]}
+                    draggableHandle=".montador-arrastar"
+                    onLayoutChange={aoMoverGrade}
+                    compactType="vertical"
+                    resizeHandles={['se']}
+                  >
+                    {visuais.map((v) => (
+                      <div key={v.chave} className="montador-item" data-visual={v.chave}>
+                        <div className="montador-ferramentas">
+                          {variosCubos && (
+                            <span className="montador-cubo" title={`Dados de ${nomeCubo(v.consultaId)}`}>
+                              {nomeCubo(v.consultaId)}
+                            </span>
+                          )}
+                          <button type="button" className="montador-arrastar" title="Arrastar para mover" aria-label={`Mover ${v.titulo}`}>
+                            <CIcon icon={cilMove} />
                           </button>
-                        )}
-{v.tipo === 'imagem' && v.config.imagem && (
-                          <button type="button" title="Ajustar a altura à imagem" aria-label={`Ajustar ${v.titulo} à proporção da imagem`} onClick={() => ajustarImagem(v)}>
-                            <CIcon icon={cilResizeHeight} />
+                          <button type="button" title="Configurar" aria-label={`Configurar ${v.titulo}`} onClick={() => setEditando(v)}>
+                            <CIcon icon={cilPencil} />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          title="Duplicar"
-                          aria-label={`Duplicar ${v.titulo}`}
-                          onClick={() => duplicar(v)}
-                        >
-                          <CIcon icon={cilCopy} />
-                        </button>
-                        <button type="button" title="Remover" aria-label={`Remover ${v.titulo}`} onClick={() => remover(v)}>
-                          <CIcon icon={cilTrash} />
-                        </button>
+                          {!semConsulta(v.tipo) && (
+                            <button
+                              type="button"
+                              title="Filtros só deste visual"
+                              aria-label={`Filtros de ${v.titulo}`}
+                              className={v.config.filtrosVisual?.length ? 'com-filtro' : undefined}
+                              onClick={() => setFiltrando(v)}
+                            >
+                              <CIcon icon={cilFilter} />
+                              {v.config.filtrosVisual?.length > 0 && <span className="montador-contagem">{v.config.filtrosVisual.length}</span>}
+                            </button>
+                          )}
+                          {!semConsulta(v.tipo) && (
+                            <button
+                              type="button"
+                              title="Drills: visuais que abrem a partir deste"
+                              aria-label={`Drills de ${v.titulo}`}
+                              className={v.config.drills?.length ? 'com-filtro' : undefined}
+                              onClick={() => setDrillsDe(v)}
+                            >
+                              <CIcon icon={cilLayers} />
+                              {v.config.drills?.length > 0 && <span className="montador-contagem">{v.config.drills.length}</span>}
+                            </button>
+                          )}
+                          {v.tipo === 'imagem' && v.config.imagem && (
+                            <button
+                              type="button"
+                              title="Ajustar a altura à imagem"
+                              aria-label={`Ajustar ${v.titulo} à proporção da imagem`}
+                              onClick={() => ajustarImagem(v)}
+                            >
+                              <CIcon icon={cilResizeHeight} />
+                            </button>
+                          )}
+                          <button type="button" title="Duplicar" aria-label={`Duplicar ${v.titulo}`} onClick={() => duplicar(v)}>
+                            <CIcon icon={cilCopy} />
+                          </button>
+                          <button type="button" title="Remover" aria-label={`Remover ${v.titulo}`} onClick={() => remover(v)}>
+                            <CIcon icon={cilTrash} />
+                          </button>
+                        </div>
+                        <Visual
+                          tipo={v.tipo}
+                          titulo={v.titulo}
+                          config={v.config}
+                          dados={resultado[v.chave]?.dados}
+                          erro={resultado[v.chave]?.erro}
+                          onItem={v.config.drills?.length ? (item) => setTestando({ v, item }) : undefined}
+                        />
                       </div>
-                      <Visual
-                        tipo={v.tipo}
-                        titulo={v.titulo}
-                        config={v.config}
-                        dados={resultado[v.chave]?.dados}
-                        erro={resultado[v.chave]?.erro}
-                        onItem={v.config.drills?.length ? (item) => setTestando({ v, item }) : undefined}
-                      />
-                    </div>
-                  ))}
-                </GridLayout>
-)}
+                    ))}
+                  </GridLayout>
+                )}
               </div>
               <div className="mt-3 d-flex flex-wrap gap-2">
                 <CButton color="secondary" variant="outline" size="sm" onClick={() => setEditando(novoVisual(cubos[0], fundo))}>
@@ -1012,7 +1088,9 @@ export function AnalisePage() {
           previa={previaObjeto}
           extra={(o) =>
             !semConsulta(o.tipo) && !cubosIds.includes(o.cuboId) ? (
-              <div className="form-text mt-2">O cubo "{o.cuboNome}" entra também nesta análise. Confira as ligações e os filtros do topo depois de incluir.</div>
+              <div className="form-text mt-2">
+                O cubo "{o.cuboNome}" entra também nesta análise. Confira as ligações e os filtros do topo depois de incluir.
+              </div>
             ) : null
           }
           onFechar={() => setIncluindo(false)}
@@ -1021,52 +1099,26 @@ export function AnalisePage() {
             const cuboId = semConsulta(o.tipo) ? (cubosIds.includes(o.cuboId) ? o.cuboId : cubos[0].id) : o.cuboId;
             if (!cubosIds.includes(cuboId)) mudarModelo(setCubosIds, (l) => (l.includes(cuboId) ? l : [...l, cuboId]));
             const tamanho = o.layout ? { w: Math.min(COLUNAS, o.layout.w), h: o.layout.h } : t.tamanho;
-            alterar((a) => [...a, { chave: novaChave(), tipo: o.tipo, titulo, consultaId: cuboId, config: structuredClone(o.config), layout: { x: 0, y: fundo, ...tamanho } }]);
+            alterar((a) => [
+              ...a,
+              { chave: novaChave(), tipo: o.tipo, titulo, consultaId: cuboId, config: structuredClone(o.config), layout: { x: 0, y: fundo, ...tamanho } },
+            ]);
             setIncluindo(false);
             avisar(`"${titulo}" incluído na análise.`);
           }}
         />
       )}
       {drillsDe && (
-        <EditorDrills
+        <DrillsComObjetos
+          fonte="cubo"
           titulo={drillsDe.titulo}
-          origem={{ tipo: drillsDe.tipo, fonteId: drillsDe.consultaId, config: drillsDe.config }}
+          origem={{ tipo: drillsDe.tipo, consultaId: drillsDe.consultaId, config: drillsDe.config }}
           drills={drillsDe.config.drills ?? []}
-          campoFonte="cuboId"
-          colunasDe={(cuboId) => cubos.find((c) => c.id === cuboId)?.colunas}
-          nomeFonte={(cuboId) => cubos.find((c) => c.id === cuboId)?.nome}
-          podeLigar={ehDesenvolvedor(usuario)}
-          incluir={(escolher, fechar) => (
-            <IncluirExistente<ObjetoAnalise>
-              tituloJanela="Escolha o visual da drill"
-              destino={{ no: 'como drill', neste: 'na drill' }}
-              tipos={TIPOS.filter((t) => (TIPOS_DRILL as string[]).includes(t.tipo))}
-              buscar={async (texto, tipo, origem) => (await buscarObjetos(texto, tipo, origem)).filter((o) => !semConsulta(o.tipo))}
-              origens={(cubosLiberados ?? cubos).map((c) => ({ id: c.id, nome: c.nome }))}
-              rotuloOrigem="Cubo"
-              previa={previaObjeto}
-              extra={(o) =>
-                !cubosIds.includes(o.cuboId) ? <div className="form-text mt-2">O cubo "{o.cuboNome}" entra também nesta análise, para a drill poder ler os dados dele.</div> : null
-              }
-              onFechar={fechar}
-              onIncluir={(o, titulo) => {
-                if (!cubosIds.includes(o.cuboId)) mudarModelo(setCubosIds, (l) => (l.includes(o.cuboId) ? l : [...l, o.cuboId]));
-                escolher({ tipo: o.tipo as TipoDrill, titulo, fonteId: o.cuboId, config: o.config });
-              }}
-            />
-          )}
-          editar={(dv, aplicar, fechar) => (
-            <EditorVisual
-              inicial={{ chave: 'drill', tipo: dv.tipo, titulo: dv.titulo, consultaId: Number(dv.cuboId), config: dv.config, layout: { x: 0, y: 0, w: 12, h: 10 } }}
-              consultas={consultas}
-              rotuloOrigem="Cubo"
-              novo={false}
-              buscarPrevia={buscarPrevia}
-              alcance="análise"
-              onFechar={fechar}
-              onAplicar={(nv) => aplicar({ tipo: nv.tipo as TipoDrill, titulo: nv.titulo, cuboId: nv.consultaId, config: nv.config })}
-            />
-          )}
+          consultas={fontesDrill}
+          analiseId={id}
+          aoUsarCubo={(cuboId) => {
+            if (!cubosIds.includes(cuboId)) mudarModelo(setCubosIds, (l) => (l.includes(cuboId) ? l : [...l, cuboId]));
+          }}
           onFechar={() => setDrillsDe(null)}
           onAplicar={(lista) => {
             alterar((a) => a.map((x) => (x.chave === drillsDe.chave ? { ...x, config: { ...x.config, drills: lista } } : x)));
@@ -1075,12 +1127,28 @@ export function AnalisePage() {
           }}
         />
       )}
+      {removendo && (
+        <ModalRemover
+          titulo={`Remover "${removendo.titulo || 'Visual'}"`}
+          onEscolher={(m) => confirmarRemocao(removendo, m)}
+          onFechar={() => setRemovendo(null)}
+        />
+      )}
       {testando && (
         <JanelaDrill
           origem={{ titulo: testando.v.titulo, drills: testando.v.config.drills }}
           item={testando.item}
           abrir={async (p) =>
-            (await api.post<RespostaDrill>('/analises/drill', { cubos: cubosIds, filtrosTopo, ligacoes, filtros: valores, visual: corpoVisuais([testando.v])[0], ...p })).data
+            (
+              await api.post<RespostaDrill>('/analises/drill', {
+                cubos: cubosIds,
+                filtrosTopo,
+                ligacoes,
+                filtros: valores,
+                visual: corpoVisuais([testando.v])[0],
+                ...p,
+              })
+            ).data
           }
           onFechar={() => setTestando(null)}
         />
@@ -1141,14 +1209,12 @@ export function AnalisePage() {
               return (
                 <>
                   <p className="small text-body-secondary">
-                    Cada visual usa os dados de um cubo. Cubos com uma coluna em comum (como o código do veículo) ficam ligados, e os filtros do topo valem para os
-                    dois.
+                    Cada visual usa os dados de um cubo. Cubos com uma coluna em comum (como o código do veículo) ficam ligados, e os filtros do topo valem para
+                    os dois.
                   </p>
                   <div className="cubos-escolha">
                     {outros.map((c) => {
-                      const ligaCom = cubos
-                        .map((x) => ({ cubo: x, comuns: colunasEmComum(c, x) }))
-                        .filter((x) => x.comuns.length);
+                      const ligaCom = cubos.map((x) => ({ cubo: x, comuns: colunasEmComum(c, x) })).filter((x) => x.comuns.length);
                       return (
                         <button key={c.id} type="button" onClick={() => adicionarCubo(c)}>
                           <strong>{c.nome}</strong>
@@ -1184,7 +1250,8 @@ export function AnalisePage() {
           ) : (
             <>
               <p className="small text-body-secondary">
-                Os visuais do painel são copiados para a sua análise; o painel original não muda. A IA também conhece estes painéis: você pode pedir "igual ao painel X, mas por cliente".
+                Os visuais do painel são copiados para a sua análise; o painel original não muda. A IA também conhece estes painéis: você pode pedir "igual ao
+                painel X, mas por cliente".
               </p>
               <div className="cubos-escolha">
                 {paineis.map((p) => (
@@ -1212,6 +1279,14 @@ export function AnalisePage() {
         </CModalHeader>
         <CModalBody>
           A análise <strong>{nome}</strong> será excluída. Os dados dos cubos não são afetados.
+          <CFormCheck
+            className="mt-3"
+            id="excluir-manter-visuais"
+            checked={manterVisuais}
+            onChange={(e) => setManterVisuais(e.target.checked)}
+            label="Manter os visuais em Objetos, para incluir em outras análises ou usar como drill"
+          />
+          {!manterVisuais && <p className="small text-danger mt-1 mb-0">Os visuais serão excluídos permanentemente.</p>}
           {painel && <p className="mt-2 mb-0 text-danger">Ela está publicada como o painel "{painel.nome}": tire do menu antes de excluir.</p>}
         </CModalBody>
         <CModalFooter>
@@ -1222,9 +1297,9 @@ export function AnalisePage() {
             color="danger"
             onClick={async () => {
               try {
-                await api.delete(`/analises/${id}`);
+                await api.delete(`/analises/${id}`, { params: { manterVisuais } });
                 setAlterado(false);
-                avisar('Análise excluída.');
+                avisar(manterVisuais ? 'Análise excluída. Os visuais continuam em Objetos.' : 'Análise excluída.');
                 navigate('/analises');
               } catch (e) {
                 setExcluindo(false);

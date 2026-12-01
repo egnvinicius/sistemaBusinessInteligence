@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  CFormCheck,
   CAlert,
   CBadge,
   CButton,
@@ -80,6 +81,7 @@ export function MenuPage() {
   const [erro, setErro] = useState<string | null>(null);
   const [modal, setModal] = useState<Modal | null>(null);
   const [excluindo, setExcluindo] = useState<{ tipo: Tipo; id: number; nome: string } | null>(null);
+  const [manterVisuais, setManterVisuais] = useState(true);
 
   const carregar = useCallback(async () => {
     try {
@@ -118,7 +120,7 @@ export function MenuPage() {
   async function excluir() {
     if (!excluindo) return;
     try {
-      await api.delete(`/admin/menu/${ROTA[excluindo.tipo]}/${excluindo.id}`);
+      await api.delete(`/admin/menu/${ROTA[excluindo.tipo]}/${excluindo.id}`, excluindo.tipo === 'painel' ? { params: { manterVisuais } } : undefined);
       avisar(`${excluindo.nome} excluído.`);
       setExcluindo(null);
       atualizarTudo();
@@ -388,6 +390,14 @@ export function MenuPage() {
           <>
             O painel <strong>{excluindo.nome}</strong> sai do menu de todos e suas permissões são apagadas. Se for algo temporário, prefira marcá-lo como
             inativo.
+            <CFormCheck
+              className="mt-3"
+              id="excluir-painel-visuais"
+              checked={manterVisuais}
+              onChange={(e) => setManterVisuais(e.target.checked)}
+              label="Manter os visuais em Objetos, para incluir em outros painéis ou usar como drill"
+            />
+            {!manterVisuais && <p className="small text-danger mt-1 mb-0">Os visuais serão excluídos permanentemente.</p>}
           </>
         ) : (
           <>

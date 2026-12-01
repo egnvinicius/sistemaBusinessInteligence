@@ -29,7 +29,11 @@ interface Props<T extends ObjetoExistente> {
   /** Textos do destino: { no: 'no painel', neste: 'neste painel' } */
   destino: { no: string; neste: string };
   tipos: TipoObjeto[];
-  buscar: (busca: string, tipo: TipoVisual | '') => Promise<T[]>;
+  buscar: (busca: string, tipo: TipoVisual | '', origem: number | '') => Promise<T[]>;
+  /** Origens (consultas ou cubos) para filtrar a lista; sem elas, o seletor não aparece */
+  origens?: { id: number; nome: string }[];
+  /** Nome do seletor de origem ("Consulta" ou "Cubo") */
+  rotuloOrigem?: string;
   previa: (o: T) => Promise<{ dados?: DadosVisual; erro?: string }>;
   /** Opções extras do item escolhido (ex.: incluir os filtros que faltam) */
   extra?: (o: T) => ReactNode;
@@ -37,15 +41,30 @@ interface Props<T extends ObjetoExistente> {
   onIncluir: (o: T, titulo: string) => void;
   /** Título da janela (padrão: "Incluir visual existente") */
   tituloJanela?: string;
+  /** Sem o aviso de que entra uma cópia (o texto vem em `extra`) */
+  semNotaCopia?: boolean;
 }
 
 /**
  * Busca um visual que já existe (pelo título, ou pelo nome do painel/análise de origem),
  * mostra a prévia e inclui uma cópia. A cópia é independente: mudar uma não muda a outra.
  */
-export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, buscar, previa, extra, onFechar, onIncluir, tituloJanela = 'Incluir visual existente' }: Props<T>) {
+export function IncluirExistente<T extends ObjetoExistente>({
+  destino,
+  tipos,
+  buscar,
+  origens,
+  rotuloOrigem = 'Consulta',
+  previa,
+  extra,
+  onFechar,
+  onIncluir,
+  tituloJanela = 'Incluir visual existente',
+  semNotaCopia = false,
+}: Props<T>) {
   const [busca, setBusca] = useState('');
   const [tipo, setTipo] = useState<TipoVisual | ''>('');
+  const [origem, setOrigem] = useState<number | ''>('');
   const [lista, setLista] = useState<T[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [escolhido, setEscolhido] = useState<T | null>(null);
@@ -55,7 +74,7 @@ export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, bu
   useEffect(() => {
     let ativo = true;
     const t = window.setTimeout(() => {
-      buscar(busca.trim(), tipo)
+      buscar(busca.trim(), tipo, origem)
         .then((r) => {
           if (!ativo) return;
           setLista(r);
@@ -67,7 +86,7 @@ export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, bu
       ativo = false;
       window.clearTimeout(t);
     };
-  }, [busca, tipo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [busca, tipo, origem]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!escolhido) return;
@@ -96,6 +115,23 @@ export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, bu
         <div className="incluir-existente">
           <div className="incluir-busca">
             <div className="row g-2 mb-2">
+              {origens && (
+                <div className="col-12">
+                  <CFormLabel htmlFor="ie-origem" className="visually-hidden">
+                    {rotuloOrigem}
+                  </CFormLabel>
+                  <CFormSelect id="ie-origem" value={origem} onChange={(e) => setOrigem(e.target.value ? Number(e.target.value) : '')}>
+                    <option value="">{rotuloOrigem === 'Cubo' ? 'Todos os cubos' : 'Todas as consultas'}</option>
+                    {[...origens]
+                      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+                      .map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.nome}
+                        </option>
+                      ))}
+                  </CFormSelect>
+                </div>
+              )}
               <div className="col-sm-5">
                 <CFormLabel htmlFor="ie-tipo" className="visually-hidden">
                   Tipo
@@ -113,7 +149,14 @@ export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, bu
                 <CFormLabel htmlFor="ie-busca" className="visually-hidden">
                   Buscar
                 </CFormLabel>
-                <CFormInput id="ie-busca" type="search" autoFocus value={busca} placeholder="Título, painel ou consulta" onChange={(e) => setBusca(e.target.value)} />
+                <CFormInput
+                  id="ie-busca"
+                  type="search"
+                  autoFocus
+                  value={busca}
+                  placeholder="Título, painel ou consulta"
+                  onChange={(e) => setBusca(e.target.value)}
+                />
               </div>
             </div>
             {erro && <CAlert color="danger">{erro}</CAlert>}
@@ -153,17 +196,38 @@ export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, bu
             ) : (
               <>
                 <span className="editor-visual-previa-rotulo">Prévia</span>
-                <div className="editor-visual-previa-area" style={{ height: escolhido.tipo === 'kpi' ? 170 : escolhido.tipo === 'imagem' ? 220 : escolhido.tipo === 'texto' ? Math.max(110, Math.min(300, (escolhido.layout?.h ?? 4) * 35)) : 340 }}>
-                  <Visual tipo={escolhido.tipo} titulo={titulo || escolhido.titulo} config={escolhido.config} dados={dados?.dados} erro={dados?.erro} carregando={!dados} />
+                <div
+                  className="editor-visual-previa-area"
+                  style={{
+                    height:
+                      escolhido.tipo === 'kpi'
+                        ? 170
+                        : escolhido.tipo === 'imagem'
+                          ? 220
+                          : escolhido.tipo === 'texto'
+                            ? Math.max(110, Math.min(300, (escolhido.layout?.h ?? 4) * 35))
+                            : 340,
+                  }}
+                >
+                  <Visual
+                    tipo={escolhido.tipo}
+                    titulo={titulo || escolhido.titulo}
+                    config={escolhido.config}
+                    dados={dados?.dados}
+                    erro={dados?.erro}
+                    carregando={!dados}
+                  />
                 </div>
                 <div className="mt-3">
                   <CFormLabel htmlFor="ie-titulo">Título {destino.neste}</CFormLabel>
                   <CFormInput id="ie-titulo" value={titulo} maxLength={120} onChange={(e) => setTitulo(e.target.value)} />
                 </div>
                 {extra?.(escolhido)}
-                <p className="form-text mb-0 mt-2">
-                  Entra uma cópia: depois de incluída, ela pode ser ajustada aqui sem mudar o original em "{escolhido.origem}".
-                </p>
+                {!semNotaCopia && (
+                  <p className="form-text mb-0 mt-2">
+                    Entra uma cópia: depois de incluída, ela pode ser ajustada aqui sem mudar o original em "{escolhido.origem}".
+                  </p>
+                )}
                 {escolhido.bloqueio && (
                   <CAlert color="warning" className="mt-2 mb-0">
                     {escolhido.bloqueio}
@@ -178,7 +242,11 @@ export function IncluirExistente<T extends ObjetoExistente>({ destino, tipos, bu
         <CButton color="secondary" variant="ghost" onClick={onFechar}>
           Cancelar
         </CButton>
-        <CButton color="primary" disabled={!escolhido || !!escolhido.bloqueio || !titulo.trim()} onClick={() => escolhido && onIncluir(escolhido, titulo.trim())}>
+        <CButton
+          color="primary"
+          disabled={!escolhido || !!escolhido.bloqueio || !titulo.trim()}
+          onClick={() => escolhido && onIncluir(escolhido, titulo.trim())}
+        >
           Incluir {destino.no}
         </CButton>
       </CModalFooter>

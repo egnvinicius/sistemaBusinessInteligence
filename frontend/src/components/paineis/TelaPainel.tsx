@@ -44,13 +44,15 @@ interface Props {
   menu?: ItemMenu[];
   /** Abre a drill de um visual (com os valores atuais dos filtros) */
   abrirDrill?: (visualId: number, pedido: PedidoDrill & { filtros: ValoresFiltros }) => Promise<RespostaDrill>;
+  /** Salva os valores atuais dos filtros como ponto de partida (análise do próprio usuário) */
+  salvarFiltros?: (valores: ValoresFiltros) => Promise<void>;
 }
 
 /**
  * Tela de leitura de um painel (ou de uma análise): filtros no topo, visuais em grade,
  * recarregar e tela cheia. Em tela cheia (torres de controle), atualiza sozinha a cada 5 minutos.
  */
-export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados, vazio, menu, abrirDrill }: Props) {
+export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados, vazio, menu, abrirDrill, salvarFiltros }: Props) {
   const [valores, setValores] = useState<ValoresFiltros>(() => valoresIniciais(def.filtros));
   const [resultado, setResultado] = useState<Resultado>({});
   const [carregando, setCarregando] = useState(false);
@@ -60,6 +62,7 @@ export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados
   const { tema } = useTema();
   const tela = useRef<HTMLDivElement>(null);
   const [telaCheia, setTelaCheia] = useState(false);
+  const [salvandoFiltros, setSalvandoFiltros] = useState(false);
   const [drill, setDrill] = useState<{ visual: VisualDefinido; item: Record<string, unknown> } | null>(null);
 
   useEffect(() => {
@@ -173,7 +176,23 @@ export function TelaPainel({ titulo, descricao, antes, acoes, def, carregarDados
               </CButton>
             </div>
           </div>
-          {!telaCheia && <BarraFiltros filtros={def.filtros} valores={valores} onChange={setValores} atualizando={carregando && Object.keys(resultado).length > 0} />}
+          {!telaCheia && (
+            <BarraFiltros
+              filtros={def.filtros}
+              valores={valores}
+              onChange={setValores}
+              atualizando={carregando && Object.keys(resultado).length > 0}
+              salvando={salvandoFiltros}
+              onSalvar={
+                salvarFiltros
+                  ? () => {
+                      setSalvandoFiltros(true);
+                      salvarFiltros(valoresRef.current).finally(() => setSalvandoFiltros(false));
+                    }
+                  : undefined
+              }
+            />
+          )}
           <GradeVisuais
             itens={def.visuais.map((v) => ({
               chave: String(v.id),

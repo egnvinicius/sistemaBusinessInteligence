@@ -20,8 +20,24 @@ export interface DrillConfig {
   filtrarItem: boolean;
   manterFiltros: boolean;
   ligacoes: { de: string; para: string }[];
-  visual: { tipo: TipoDrill; titulo: string; consultaId?: number | null; cuboId?: number | null; config: Record<string, any> };
+  /** Painéis: objeto da biblioteca que a drill abre (alterar o objeto muda todas as drills que o usam) */
+  objetoId?: number;
+  /** Nome da drill nas abas (padrão: título do objeto) */
+  titulo?: string;
+  /** Análises: cópia do visual dentro da drill */
+  visual?: { tipo: TipoDrill; titulo: string; consultaId?: number | null; cuboId?: number | null; config: Record<string, any> };
 }
+
+/** Resumo de um objeto da biblioteca */
+export interface ObjetoResumo {
+  id: number;
+  tipo: TipoVisual;
+  titulo: string;
+  consultaId: number;
+}
+
+/** Nome da drill (abas, caminho e lista) */
+export const rotuloDrill = (d: DrillConfig, objeto?: { titulo: string }) => d.titulo?.trim() || objeto?.titulo || d.visual?.titulo || 'Drill';
 
 export type Cond =
   | { coluna: string; tipo: 'em'; valores: (string | number)[] }
@@ -181,7 +197,7 @@ export function JanelaDrill({ origem, item, abrir, onFechar }: PropsJanela) {
                     )}
                   </li>
                   <li aria-current={k === niveis.length - 1 ? 'page' : undefined}>
-                    <strong>{n.drills[n.escolhida]?.visual.titulo}</strong>
+                    <strong>{n.drills[n.escolhida] ? rotuloDrill(n.drills[n.escolhida]) : ''}</strong>
                   </li>
                 </Fragment>
               ))}
@@ -208,7 +224,7 @@ export function JanelaDrill({ origem, item, abrir, onFechar }: PropsJanela) {
                   className={i === atual.escolhida ? 'ativo' : ''}
                   onClick={() => escolher(i)}
                 >
-                  {d.visual.titulo}
+                  {rotuloDrill(d)}
                 </button>
               ))}
             </div>
@@ -223,16 +239,16 @@ export function JanelaDrill({ origem, item, abrir, onFechar }: PropsJanela) {
             {r?.semFiltros && <li className="sem">Sem os filtros do painel</li>}
           </ul>
         </div>
-        <div className={`drill-area drill-area--${drill?.visual.tipo ?? 'tabela'}`}>
+        <div className={`drill-area drill-area--${r?.tipo ?? drill?.visual?.tipo ?? 'tabela'}`}>
           {atual.erro ? (
             <CAlert color="danger" className="mb-0">
               {atual.erro}
             </CAlert>
           ) : (
             <Visual
-              tipo={drill?.visual.tipo ?? 'tabela'}
-              titulo={drill?.visual.titulo ?? ''}
-              config={r?.config ?? drill?.visual.config ?? {}}
+              tipo={r?.tipo ?? drill?.visual?.tipo ?? 'tabela'}
+              titulo={r?.titulo ?? (drill ? rotuloDrill(drill) : '')}
+              config={r?.config ?? drill?.visual?.config ?? {}}
               dados={r?.dados}
               erro={r?.erro}
               carregando={!r}
@@ -259,6 +275,8 @@ export interface EscolhaDrill {
   titulo: string;
   fonteId: number;
   config: Record<string, any>;
+  /** Objeto da biblioteca: a drill aponta para ele em vez de guardar uma cópia */
+  objetoId?: number;
 }
 
 interface PropsEditor {
@@ -275,8 +293,12 @@ interface PropsEditor {
   podeLigar: boolean;
   /** Tela "Incluir existente" para escolher o visual da drill */
   incluir: (onEscolher: (e: EscolhaDrill) => void, onFechar: () => void) => ReactNode;
-  /** Editor do visual da drill (o mesmo dos visuais do painel) */
-  editar: (v: DrillConfig['visual'], onAplicar: (v: DrillConfig['visual']) => void, onFechar: () => void) => ReactNode;
+  /** Editor do visual da drill copiada (análises) */
+  editar?: (v: NonNullable<DrillConfig['visual']>, onAplicar: (v: NonNullable<DrillConfig['visual']>) => void, onFechar: () => void) => ReactNode;
+  /** Painéis: objetos da biblioteca usados nas drills */
+  objeto?: (id: number) => ObjetoResumo | undefined;
+  /** Painéis: altera o objeto da drill (o visual ou as drills dele), gravando na biblioteca */
+  editarObjeto?: (id: number, aba: 'visual' | 'drills', onFechar: () => void) => ReactNode;
   nivel?: number;
   onFechar: () => void;
   onAplicar: (drills: DrillConfig[]) => void;
@@ -302,15 +324,16 @@ function ligacaoAutomatica(origem: PropsEditor['origem'], cols: ColunaInfo[], de
 }
 
 export function EditorDrills(props: PropsEditor) {
-  const { titulo, origem, campoFonte, colunasDe, nomeFonte, podeLigar, incluir, editar, nivel = 1, onFechar, onAplicar } = props;
+  const { titulo, origem, campoFonte, colunasDe, nomeFonte, podeLigar, incluir, editar, objeto, editarObjeto, nivel = 1, onFechar, onAplicar } = props;
   const [drills, setDrills] = useState<DrillConfig[]>(() => structuredClone(props.drills ?? []));
   const [incluindo, setIncluindo] = useState(false);
   const [editando, setEditando] = useState<number | null>(null);
   const [internas, setInternas] = useState<number | null>(null);
+  const [noObjeto, setNoObjeto] = useState<{ id: number; aba: 'visual' | 'drills' } | null>(null);
   const colsOrigem = useMemo(() => colunasDe(origem.fonteId) ?? [], [origem.fonteId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mudar = (i: number, fn: (d: DrillConfig) => DrillConfig) => setDrills((ds) => ds.map((d, k) => (k === i ? fn(d) : d)));
-  const fonteDe = (d: DrillConfig) => Number(d.visual[campoFonte]);
+  const fonteDe = (d: DrillConfig) => (d.objetoId ? (objeto?.(d.objetoId)?.consultaId ?? 0) : Number(d.visual?.[campoFonte]));
 
   return (
     <>
@@ -333,33 +356,62 @@ export function EditorDrills(props: PropsEditor) {
               const destino = colunasDe(fonteDe(d)) ?? [];
               const auto = ligacaoAutomatica(origem, colsOrigem, destino);
               const manual = d.ligacoes.length > 0;
-              const qtdInternas = d.visual.config.drills?.length ?? 0;
+              const obj = d.objetoId ? objeto?.(d.objetoId) : undefined;
+              const nome = rotuloDrill(d, obj);
+              const qtdInternas = d.visual?.config.drills?.length ?? 0;
+              const podeEditar = d.objetoId ? !!editarObjeto && !!obj : !!editar;
               return (
                 <li key={d.id} className="drill-item">
                   <div className="drill-item-cabeca">
                     <CFormInput
                       size="sm"
                       aria-label="Título da drill"
-                      value={d.visual.titulo}
+                      value={d.objetoId ? (d.titulo ?? '') : (d.visual?.titulo ?? '')}
+                      placeholder={obj?.titulo}
                       maxLength={120}
-                      onChange={(e) => mudar(i, (x) => ({ ...x, visual: { ...x.visual, titulo: e.target.value } }))}
+                      onChange={(e) =>
+                        mudar(i, (x) => (x.objetoId ? { ...x, titulo: e.target.value } : { ...x, visual: { ...x.visual!, titulo: e.target.value } }))
+                      }
                     />
-                    <span className="drill-item-fonte">{nomeFonte(fonteDe(d)) ?? 'Origem não encontrada'}</span>
+                    <span
+                      className="drill-item-fonte"
+                      title={d.objetoId ? 'Objeto da biblioteca: alterar o objeto muda todas as drills que o usam' : undefined}
+                    >
+                      {d.objetoId
+                        ? obj
+                          ? `Objeto: ${obj.titulo} · ${nomeFonte(obj.consultaId) ?? ''}`
+                          : 'Objeto não encontrado'
+                        : `${nomeFonte(fonteDe(d)) ?? 'Origem não encontrada'}${!editar ? ' · vira objeto ao salvar' : ''}`}
+                    </span>
                     <div className="drill-item-acoes">
-                      <CButton size="sm" color="secondary" variant="ghost" title="Configurar o visual da drill" onClick={() => setEditando(i)}>
-                        <CIcon icon={cilPencil} />
-                        <span className="visually-hidden">Configurar {d.visual.titulo}</span>
-                      </CButton>
-                      {nivel < MAX_NIVEL && (
-                        <CButton size="sm" color="secondary" variant="ghost" title="Drills desta drill (próximo nível)" onClick={() => setInternas(i)}>
+                      {podeEditar && (
+                        <CButton
+                          size="sm"
+                          color="secondary"
+                          variant="ghost"
+                          title={d.objetoId ? 'Configurar o objeto (muda em todos os lugares que o usam)' : 'Configurar o visual da drill'}
+                          onClick={() => (d.objetoId ? setNoObjeto({ id: d.objetoId, aba: 'visual' }) : setEditando(i))}
+                        >
+                          <CIcon icon={cilPencil} />
+                          <span className="visually-hidden">Configurar {nome}</span>
+                        </CButton>
+                      )}
+                      {podeEditar && (d.objetoId || nivel < MAX_NIVEL) && (
+                        <CButton
+                          size="sm"
+                          color="secondary"
+                          variant="ghost"
+                          title="Drills desta drill (próximo nível)"
+                          onClick={() => (d.objetoId ? setNoObjeto({ id: d.objetoId, aba: 'drills' }) : setInternas(i))}
+                        >
                           <CIcon icon={cilLayers} />
                           {qtdInternas > 0 && <span className="ms-1">{qtdInternas}</span>}
-                          <span className="visually-hidden">Drills de {d.visual.titulo}</span>
+                          <span className="visually-hidden">Drills de {nome}</span>
                         </CButton>
                       )}
                       <CButton size="sm" color="danger" variant="ghost" title="Remover a drill" onClick={() => setDrills((ds) => ds.filter((_, k) => k !== i))}>
                         <CIcon icon={cilTrash} />
-                        <span className="visually-hidden">Remover {d.visual.titulo}</span>
+                        <span className="visually-hidden">Remover {nome}</span>
                       </CButton>
                     </div>
                   </div>
@@ -465,8 +517,16 @@ export function EditorDrills(props: PropsEditor) {
           </CButton>
           <CButton
             color="primary"
-            disabled={drills.some((d) => !d.visual.titulo.trim())}
-            onClick={() => onAplicar(drills.map((d) => ({ ...d, visual: { ...d.visual, titulo: d.visual.titulo.trim() } })))}
+            disabled={drills.some((d) => !d.objetoId && !d.visual?.titulo.trim())}
+            onClick={() =>
+              onAplicar(
+                drills.map((d) =>
+                  d.objetoId
+                    ? { ...d, titulo: d.titulo?.trim() || objeto?.(d.objetoId)?.titulo || undefined }
+                    : { ...d, visual: { ...d.visual!, titulo: d.visual!.titulo.trim() } },
+                ),
+              )
+            }
           >
             Aplicar
           </CButton>
@@ -483,7 +543,9 @@ export function EditorDrills(props: PropsEditor) {
                 filtrarItem: true,
                 manterFiltros: true,
                 ligacoes: [],
-                visual: { tipo: e.tipo, titulo: e.titulo, [campoFonte]: e.fonteId, config: structuredClone(e.config) },
+                ...(e.objetoId
+                  ? { objetoId: e.objetoId, titulo: e.titulo }
+                  : { visual: { tipo: e.tipo, titulo: e.titulo, [campoFonte]: e.fonteId, config: structuredClone(e.config) } }),
               },
             ]);
             setIncluindo(false);
@@ -491,27 +553,29 @@ export function EditorDrills(props: PropsEditor) {
           () => setIncluindo(false),
         )}
 
+      {noObjeto && editarObjeto?.(noObjeto.id, noObjeto.aba, () => setNoObjeto(null))}
+
       {editando !== null &&
-        drills[editando] &&
-        editar(
-          drills[editando].visual,
+        drills[editando]?.visual &&
+        editar?.(
+          drills[editando].visual!,
           (v) => {
-            mudar(editando, (x) => ({ ...x, visual: { ...v, config: { ...v.config, drills: x.visual.config.drills ?? [] } } }));
+            mudar(editando, (x) => ({ ...x, visual: { ...v, config: { ...v.config, drills: x.visual?.config.drills ?? [] } } }));
             setEditando(null);
           },
           () => setEditando(null),
         )}
 
-      {internas !== null && drills[internas] && (
+      {internas !== null && drills[internas]?.visual && (
         <EditorDrills
           {...props}
-          titulo={drills[internas].visual.titulo}
-          origem={{ tipo: drills[internas].visual.tipo, fonteId: fonteDe(drills[internas]), config: drills[internas].visual.config }}
-          drills={drills[internas].visual.config.drills ?? []}
+          titulo={drills[internas].visual!.titulo}
+          origem={{ tipo: drills[internas].visual!.tipo, fonteId: fonteDe(drills[internas]), config: drills[internas].visual!.config }}
+          drills={drills[internas].visual!.config.drills ?? []}
           nivel={nivel + 1}
           onFechar={() => setInternas(null)}
           onAplicar={(lista) => {
-            mudar(internas, (x) => ({ ...x, visual: { ...x.visual, config: { ...x.visual.config, drills: lista } } }));
+            mudar(internas, (x) => ({ ...x, visual: { ...x.visual!, config: { ...x.visual!.config, drills: lista } } }));
             setInternas(null);
           }}
         />

@@ -78,7 +78,10 @@ export function GruposPage() {
       for (const p of s.paineis) opcoes.push({ value: p.id, label: p.ativo ? p.nome : `${p.nome} (inativo)`, grupo: aqui });
       for (const f of s.subgrupos) visitar(f, aqui);
     };
-    for (const g of arvore) for (const s of g.subgrupos) visitar(s, g.nome);
+    for (const g of arvore) {
+      for (const p of g.paineis ?? []) opcoes.push({ value: p.id, label: p.ativo ? p.nome : `${p.nome} (inativo)`, grupo: `${g.nome} (raiz)` });
+      for (const s of g.subgrupos) visitar(s, g.nome);
+    }
     return opcoes;
   }, [arvore]);
 

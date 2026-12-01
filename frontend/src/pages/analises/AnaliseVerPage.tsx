@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTituloPagina } from '../../contexts/AparenciaContext';
+import { useAvisos } from '../../contexts/AvisosContext';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CAlert, CBreadcrumb, CBreadcrumbItem, CCard, CCardBody, CSpinner } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
@@ -24,6 +25,7 @@ export function AnaliseVerPage() {
   const navigate = useNavigate();
   const [def, setDef] = useState<Definicao | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const avisar = useAvisos();
   useTituloPagina(def?.nome);
 
   useEffect(() => {
@@ -67,6 +69,20 @@ export function AnaliseVerPage() {
       descricao={def.doUsuario ? null : `Análise de ${def.donoNome ?? 'outro usuário'} (só para ver)`}
       def={def}
       carregarDados={carregarDados}
+      salvarFiltros={
+        def.doUsuario
+          ? async (valores) => {
+              try {
+                await api.put(`/analises/${def.id}/filtros`, { filtros: valores });
+                // Os valores salvos viram os iniciais (o "Restaurar filtros" volta para eles)
+                setDef((d) => (d ? { ...d, filtros: d.filtros.map((f) => (f.parametro in valores ? { ...f, padrao: valores[f.parametro] } : f)) } : d));
+                avisar(def.painelId ? 'Filtros salvos. Também valem no painel publicado desta análise.' : 'Filtros salvos.');
+              } catch (e) {
+                avisar(mensagemDeErro(e), 'erro');
+              }
+            }
+          : undefined
+      }
       abrirDrill={async (visualId, pedido) => (await api.post<RespostaDrill>(`/analises/${id}/drill`, { visualId, ...pedido })).data}
       menu={[
         ...(def.doUsuario ? [{ rotulo: 'Editar', icone: cilPencil, acao: () => navigate(`/analises/${def.id}`) }] : []),

@@ -14,9 +14,11 @@ import {
   CHeaderToggler,
 } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
-import { cilAccountLogout, cilArrowLeft, cilLockLocked, cilMenu, cilReload, cilSettings } from '@coreui/icons';
+import { cilAccountLogout, cilArrowLeft, cilInfo, cilLockLocked, cilMenu, cilReload, cilSettings } from '@coreui/icons';
 import { ProvedorMenuContexto, type ItemMenu } from '../components/MenuContexto';
 import { AlternarTema } from '../components/AlternarTema';
+import { Notificacoes } from '../components/Notificacoes';
+import { Sobre } from '../components/Sobre';
 import { useAuth } from '../contexts/AuthContext';
 import { AvisosProvider } from '../contexts/AvisosContext';
 import { MenuProvider } from '../contexts/MenuContext';
@@ -44,6 +46,7 @@ export function AppLayout() {
 function Estrutura() {
   const { usuario, sair } = useAuth();
   const navigate = useNavigate();
+  const [sobre, setSobre] = useState(false);
   // Volta para a página anterior do próprio sistema (o React Router numera as entradas do histórico)
   const location = useLocation();
   const podeVoltar = ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0;
@@ -96,6 +99,7 @@ function Estrutura() {
               )}
               <CHeaderNav className="ms-auto align-items-center gap-2">
                 <AlternarTema />
+                <Notificacoes />
                 <CDropdown variant="nav-item" alignment="end">
                   <CDropdownToggle caret={false} className="py-0 pe-0 d-flex align-items-center gap-2">
                     <span className="d-none d-md-inline text-body">{usuario.nome}</span>
@@ -115,6 +119,10 @@ function Estrutura() {
                       <CIcon icon={cilLockLocked} className="me-2" />
                       Trocar senha
                     </CDropdownItem>
+                    <CDropdownItem as="button" onClick={() => setSobre(true)}>
+                      <CIcon icon={cilInfo} className="me-2" />
+                      Sobre
+                    </CDropdownItem>
                     <CDropdownDivider />
                     <CDropdownItem as="button" onClick={() => sair().then(() => navigate('/login'))}>
                       <CIcon icon={cilAccountLogout} className="me-2" />
@@ -125,6 +133,7 @@ function Estrutura() {
               </CHeaderNav>
             </CContainer>
           </CHeader>
+          {sobre && <Sobre onFechar={() => setSobre(false)} />}
           <div className="body flex-grow-1">
             <CContainer fluid={larga} lg={!larga} className={`px-4 pb-5${larga ? ' conteudo-largo' : ''}`}>
               <Outlet />

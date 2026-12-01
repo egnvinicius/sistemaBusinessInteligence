@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTituloPagina } from '../contexts/AparenciaContext';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { CBreadcrumb, CBreadcrumbItem, CCard, CCardBody, CSpinner } from '@coreui/react-pro';
+import { CAlert, CBreadcrumb, CBreadcrumbItem, CCard, CCardBody, CSpinner } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
 import { cilBan, cilBarChart, cilPencil } from '@coreui/icons';
 import { api, AUTOMATICO, mensagemDeErro } from '../api/client';
@@ -96,12 +96,24 @@ export function PainelPage() {
             : []
       }
       antes={
-        <CBreadcrumb className="mb-2">
-          <CBreadcrumbItem>{painel.grupo.nome}</CBreadcrumbItem>
-          {painel.caminho.map((c) => (
-            <CBreadcrumbItem key={c.id}>{c.nome}</CBreadcrumbItem>
-          ))}
-        </CBreadcrumb>
+        <>
+          <CBreadcrumb className="mb-2">
+            <CBreadcrumbItem>{painel.grupo.nome}</CBreadcrumbItem>
+            {painel.caminho.map((c) => (
+              <CBreadcrumbItem key={c.id}>{c.nome}</CBreadcrumbItem>
+            ))}
+          </CBreadcrumb>
+          {painel.aprovacao === 'pendente' && (
+            <CAlert color="info" className="py-2">
+              Aguardando aprovação: por enquanto este painel só aparece no menu de quem o publicou.
+            </CAlert>
+          )}
+          {painel.aprovacao === 'reprovado' && (
+            <CAlert color="warning" className="py-2">
+              Este painel não foi aprovado e só aparece para quem o publicou.
+            </CAlert>
+          )}
+        </>
       }
       acoes={
         deAnalise ? (

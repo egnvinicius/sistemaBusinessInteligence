@@ -21,13 +21,15 @@ import {
   cilSync,
   cilTerminal,
   cilX,
+  cilViewModule,
+  cilTask,
 } from '@coreui/icons';
 import { useAparencia } from '../contexts/AparenciaContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useMenu } from '../contexts/MenuContext';
 import { useTema } from '../contexts/TemaContext';
 import { iconeDoMenu } from '../lib/icones';
-import { ehAdmin, ehDesenvolvedor, faviconDoTema, logoDoTema, type MenuGrupo, type MenuSubgrupo } from '../types';
+import { ehAdmin, ehDesenvolvedor, faviconDoTema, logoDoTema, type MenuGrupo, type MenuSubgrupo, type PainelMenu } from '../types';
 
 /* =========================================================
    Barra lateral
@@ -86,7 +88,9 @@ const contemPainel = (s: MenuSubgrupo, id: number): boolean => s.paineis.some((p
 
 /** Subgrupos achatados com o caminho ("Frota › Pneus"), cada um com os painéis dele. */
 function secoesDoGrupo(g: MenuGrupo) {
-  const saida: { id: number; caminho: string; paineis: { id: number; nome: string; privado?: boolean }[] }[] = [];
+  const saida: { id: number; caminho: string; paineis: PainelMenu[] }[] = [];
+  // Painéis na raiz do grupo vêm primeiro, sem título de seção
+  if (g.paineis?.length) saida.push({ id: 0, caminho: '', paineis: g.paineis });
   const visitar = (s: MenuSubgrupo, prefixo: string) => {
     const caminho = prefixo ? `${prefixo} › ${s.nome}` : s.nome;
     if (s.paineis.length) saida.push({ id: s.id, caminho, paineis: s.paineis });
@@ -174,6 +178,7 @@ export function BarraLateral({ recolhida, onRecolher, aberta, onFechar }: Props)
           { para: '/construcao/consultas', icone: cilChartLine, rotulo: 'Consultas de painel' },
           { para: '/construcao/filtros', icone: cilFilter, rotulo: 'Filtros e listas' },
           { para: '/construcao/cubos', icone: cilLayers, rotulo: 'Cubos' },
+          { para: '/construcao/objetos', icone: cilViewModule, rotulo: 'Objetos' },
         ],
       });
     }
@@ -185,8 +190,10 @@ export function BarraLateral({ recolhida, onRecolher, aberta, onFechar }: Props)
         { para: '/admin/usuarios', icone: cilPeople, rotulo: 'Usuários' },
         { para: '/admin/grupos', icone: cilGroup, rotulo: 'Grupos de acesso' },
         { para: '/admin/menu', icone: cilListRich, rotulo: 'Menu e painéis' },
+        { para: '/admin/aprovacoes', icone: cilTask, rotulo: 'Aprovações' },
         { para: '/configuracoes/aparencia', icone: cilBrush, rotulo: 'Aparência' },
         ...(!dev ? [{ para: '/construcao/cubos', icone: cilLayers, rotulo: 'Cubos e uso da IA' }] : []),
+        ...(!dev ? [{ para: '/construcao/objetos', icone: cilViewModule, rotulo: 'Objetos dos painéis' }] : []),
       ],
     });
   }
@@ -297,7 +304,7 @@ export function BarraLateral({ recolhida, onRecolher, aberta, onFechar }: Props)
               <li className="barra-vazio">Nenhum painel liberado</li>
             ) : (
               menu.map((g) => (
-                itemLateral({ id: `g${g.id}`, rotulo: g.nome, icone: iconeDoMenu(g.icone), ativo: g.subgrupos.some((s) => contemPainel(s, painelAtual)) })
+                itemLateral({ id: `g${g.id}`, rotulo: g.nome, icone: iconeDoMenu(g.icone), ativo: !!g.paineis?.some((p) => p.id === painelAtual) || g.subgrupos.some((s) => contemPainel(s, painelAtual)) })
               ))
             )}
           </ul>
@@ -371,15 +378,21 @@ function ConteudoGrupo({ g }: { g: MenuGrupo }) {
         </div>
       )}
       {filtradas.map((s) => (
-        <section key={s.id} className="lateral-secao" aria-label={s.caminho}>
-          <h3>{s.caminho}</h3>
+        <section key={s.id} className="lateral-secao" aria-label={s.caminho || g.nome}>
+          {s.caminho && <h3>{s.caminho}</h3>}
           <ul className="lateral-lista">
             {s.paineis.map((p) => (
               <li key={p.id}>
                 <NavLink to={`/painel/${p.id}`} className={({ isActive }) => `lateral-link${isActive ? ' ativo' : ''}`}>
                   <span className="lateral-ponto" aria-hidden="true" />
                   {p.nome}
-                  {p.privado && <span className="lateral-privado">só você</span>}
+                  {p.pendente ? (
+                    <span className="lateral-privado" title={p.pendente === 'pendente' ? 'Só você vê até um Gestor aprovar' : 'Não aprovado: só você vê'}>
+                      {p.pendente === 'pendente' ? 'aguardando aprovação' : 'não aprovado'}
+                    </span>
+                  ) : (
+                    p.privado && <span className="lateral-privado">só você</span>
+                  )}
                 </NavLink>
               </li>
             ))}

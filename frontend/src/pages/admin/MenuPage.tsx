@@ -40,7 +40,7 @@ type Tipo = 'grupo' | 'subgrupo' | 'painel';
 type Modal =
   | { tipo: 'grupo'; item?: ArvoreGrupo }
   | { tipo: 'subgrupo'; item?: ArvoreSubgrupo; grupoId: number; paiId: number | null }
-  | { tipo: 'painel'; item?: ArvorePainel; subgrupoId: number };
+  | { tipo: 'painel'; item?: ArvorePainel; subgrupoId: number | null; grupoId: number };
 
 /** Todos os subgrupos em lista, com o caminho completo ("Vendas › Regional Sul"). */
 interface SubgrupoPlano {
@@ -83,10 +83,7 @@ export function MenuPage() {
 
   const carregar = useCallback(async () => {
     try {
-      const [a, g] = await Promise.all([
-        api.get<ArvoreGrupo[]>('/admin/menu/arvore'),
-        api.get<GrupoAcesso[]>('/grupos'),
-      ]);
+      const [a, g] = await Promise.all([api.get<ArvoreGrupo[]>('/admin/menu/arvore'), api.get<GrupoAcesso[]>('/grupos')]);
       setArvore(a.data);
       setGruposAcesso(g.data);
     } catch (e) {
@@ -131,6 +128,88 @@ export function MenuPage() {
     }
   }
 
+  function renderPaineis(paineis: ArvorePainel[], subgrupoId: number | null, grupoId: number) {
+    return (
+      paineis.length > 0 && (
+        <ul className="menu-paineis">
+          {paineis.map((p, pi) => (
+            <li key={p.id} className="menu-linha menu-linha-painel">
+              <div className="menu-painel-info">
+                <Link to={`/painel/${p.id}`} className="menu-nome">
+                  {p.nome}
+                </Link>
+                <div className="menu-acessos">
+                  {!p.ativo && <CBadge color="secondary">Inativo</CBadge>}
+                  {p.aprovacao === 'pendente' && (
+                    <CBadge color="warning" textColor="dark">
+                      Aguardando aprovação
+                    </CBadge>
+                  )}
+                  {p.aprovacao === 'reprovado' && <CBadge color="danger">Não aprovado</CBadge>}
+                  {p.analiseId ? (
+                    <CBadge color={p.visibilidade === 'privado' ? 'secondary' : 'info'} className="badge-leve">
+                      {p.visibilidade === 'privado'
+                        ? `Privado${p.donoNome ? ` · ${p.donoNome}` : ''}`
+                        : p.visibilidade === 'grupos'
+                          ? 'Grupos da aprovação'
+                          : 'Público: quem tem acesso ao local do menu'}
+                    </CBadge>
+                  ) : p.grupos.length === 0 ? (
+                    <CBadge color="warning" textColor="dark">
+                      Só Gestores e Desenvolvedores
+                    </CBadge>
+                  ) : (
+                    p.grupos.map((gid) => (
+                      <CBadge key={gid} color="secondary" className="badge-leve">
+                        {nomeGrupoAcesso.get(gid) ?? '—'}
+                      </CBadge>
+                    ))
+                  )}
+                </div>
+              </div>
+              {p.analiseId ? (
+                <Link
+                  to={`/painel/${p.id}`}
+                  className="btn btn-sm btn-outline-secondary me-2 flex-shrink-0"
+                  title="Painel publicado a partir de uma análise: os gráficos são alterados na análise"
+                >
+                  Ver análise
+                </Link>
+              ) : (
+                <Link to={`/admin/paineis/${p.id}/montar`} className="btn btn-sm btn-outline-secondary me-2 flex-shrink-0">
+                  Montar
+                </Link>
+              )}
+              <Acoes
+                rotulo={p.nome}
+                primeiro={pi === 0}
+                ultimo={pi === paineis.length - 1}
+                onSubir={() =>
+                  mover(
+                    'painel',
+                    paineis.map((x) => x.id),
+                    pi,
+                    -1,
+                  )
+                }
+                onDescer={() =>
+                  mover(
+                    'painel',
+                    paineis.map((x) => x.id),
+                    pi,
+                    1,
+                  )
+                }
+                onEditar={() => setModal({ tipo: 'painel', item: p, subgrupoId, grupoId })}
+                onExcluir={() => setExcluindo({ tipo: 'painel', id: p.id, nome: p.nome })}
+              />
+            </li>
+          ))}
+        </ul>
+      )
+    );
+  }
+
   function renderSubgrupo(s: ArvoreSubgrupo, irmaos: ArvoreSubgrupo[], si: number, grupoId: number, paiId: number | null) {
     const vazio = !s.paineis.length && !s.subgrupos.length;
     return (
@@ -142,8 +221,22 @@ export function MenuPage() {
             rotulo={s.nome}
             primeiro={si === 0}
             ultimo={si === irmaos.length - 1}
-            onSubir={() => mover('subgrupo', irmaos.map((x) => x.id), si, -1)}
-            onDescer={() => mover('subgrupo', irmaos.map((x) => x.id), si, 1)}
+            onSubir={() =>
+              mover(
+                'subgrupo',
+                irmaos.map((x) => x.id),
+                si,
+                -1,
+              )
+            }
+            onDescer={() =>
+              mover(
+                'subgrupo',
+                irmaos.map((x) => x.id),
+                si,
+                1,
+              )
+            }
             onEditar={() => setModal({ tipo: 'subgrupo', item: s, grupoId, paiId })}
             onExcluir={() => setExcluindo({ tipo: 'subgrupo', id: s.id, nome: s.nome })}
           >
@@ -159,65 +252,15 @@ export function MenuPage() {
                 Subgrupo
               </CButton>
             )}
-            <CButton color="secondary" variant="outline" size="sm" onClick={() => setModal({ tipo: 'painel', subgrupoId: s.id })}>
+            <CButton color="secondary" variant="outline" size="sm" onClick={() => setModal({ tipo: 'painel', subgrupoId: s.id, grupoId })}>
               <CIcon icon={cilPlus} className="me-1" />
               Painel
             </CButton>
           </Acoes>
         </div>
         {vazio && <p className="menu-vazio menu-vazio-painel">Nenhum painel neste subgrupo.</p>}
-        {s.paineis.length > 0 && (
-          <ul className="menu-paineis">
-            {s.paineis.map((p, pi) => (
-              <li key={p.id} className="menu-linha menu-linha-painel">
-                <div className="menu-painel-info">
-                  <Link to={`/painel/${p.id}`} className="menu-nome">
-                    {p.nome}
-                  </Link>
-                  <div className="menu-acessos">
-                    {!p.ativo && <CBadge color="secondary">Inativo</CBadge>}
-                    {p.analiseId ? (
-                      <CBadge color={p.visibilidade === 'privado' ? 'secondary' : 'info'} className="badge-leve">
-                        {p.visibilidade === 'privado' ? `Privado${p.donoNome ? ` · ${p.donoNome}` : ''}` : 'Público: quem tem acesso ao subgrupo'}
-                      </CBadge>
-                    ) : p.grupos.length === 0 ? (
-                      <CBadge color="warning" textColor="dark">
-                        Só Gestores e Desenvolvedores
-                      </CBadge>
-                    ) : (
-                      p.grupos.map((gid) => (
-                        <CBadge key={gid} color="secondary" className="badge-leve">
-                          {nomeGrupoAcesso.get(gid) ?? '—'}
-                        </CBadge>
-                      ))
-                    )}
-                  </div>
-                </div>
-                {p.analiseId ? (
-                  <Link to={`/painel/${p.id}`} className="btn btn-sm btn-outline-secondary me-2 flex-shrink-0" title="Painel publicado a partir de uma análise: os gráficos são alterados na análise">
-                    Ver análise
-                  </Link>
-                ) : (
-                  <Link to={`/admin/paineis/${p.id}/montar`} className="btn btn-sm btn-outline-secondary me-2 flex-shrink-0">
-                    Montar
-                  </Link>
-                )}
-                <Acoes
-                  rotulo={p.nome}
-                  primeiro={pi === 0}
-                  ultimo={pi === s.paineis.length - 1}
-                  onSubir={() => mover('painel', s.paineis.map((x) => x.id), pi, -1)}
-                  onDescer={() => mover('painel', s.paineis.map((x) => x.id), pi, 1)}
-                  onEditar={() => setModal({ tipo: 'painel', item: p, subgrupoId: s.id })}
-                  onExcluir={() => setExcluindo({ tipo: 'painel', id: p.id, nome: p.nome })}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-        {s.subgrupos.length > 0 && (
-          <div className="menu-filhos">{s.subgrupos.map((f, fi) => renderSubgrupo(f, s.subgrupos, fi, grupoId, s.id))}</div>
-        )}
+        {renderPaineis(s.paineis, s.id, grupoId)}
+        {s.subgrupos.length > 0 && <div className="menu-filhos">{s.subgrupos.map((f, fi) => renderSubgrupo(f, s.subgrupos, fi, grupoId, s.id))}</div>}
       </section>
     );
   }
@@ -227,9 +270,7 @@ export function MenuPage() {
       <div className="pagina-cabecalho">
         <div>
           <h1 className="pagina-titulo">Menu e painéis</h1>
-          <p className="pagina-descricao">
-            Organize os painéis em Grupo › Subgrupo › Painel. Cada pessoa vê só o que os grupos de acesso dela liberam.
-          </p>
+          <p className="pagina-descricao">Organize os painéis em Grupo › Subgrupo › Painel. Cada pessoa vê só o que os grupos de acesso dela liberam.</p>
         </div>
         <CButton color="primary" onClick={() => setModal({ tipo: 'grupo' })}>
           <CIcon icon={cilPlus} className="me-1" />
@@ -248,10 +289,7 @@ export function MenuPage() {
           <CCardBody>
             <CIcon icon={cilListRich} size="3xl" className="estado-vazio-icone" />
             <h2>O menu ainda está vazio</h2>
-            <p>
-              Comece por um grupo, normalmente um setor como Financeiro ou Operações. Dentro dele você cria os
-              subgrupos e, em cada subgrupo, os painéis.
-            </p>
+            <p>Comece por um grupo, normalmente um setor como Financeiro ou Operações. Dentro dele você cria os subgrupos e, em cada subgrupo, os painéis.</p>
             <CButton color="primary" className="mt-3" onClick={() => setModal({ tipo: 'grupo' })}>
               Criar primeiro grupo
             </CButton>
@@ -268,33 +306,53 @@ export function MenuPage() {
                 rotulo={g.nome}
                 primeiro={gi === 0}
                 ultimo={gi === arvore.length - 1}
-                onSubir={() => mover('grupo', arvore.map((x) => x.id), gi, -1)}
-                onDescer={() => mover('grupo', arvore.map((x) => x.id), gi, 1)}
+                onSubir={() =>
+                  mover(
+                    'grupo',
+                    arvore.map((x) => x.id),
+                    gi,
+                    -1,
+                  )
+                }
+                onDescer={() =>
+                  mover(
+                    'grupo',
+                    arvore.map((x) => x.id),
+                    gi,
+                    1,
+                  )
+                }
                 onEditar={() => setModal({ tipo: 'grupo', item: g })}
                 onExcluir={() => setExcluindo({ tipo: 'grupo', id: g.id, nome: g.nome })}
               >
+                <CButton color="secondary" variant="outline" size="sm" onClick={() => setModal({ tipo: 'subgrupo', grupoId: g.id, paiId: null })}>
+                  <CIcon icon={cilPlus} className="me-1" />
+                  Subgrupo
+                </CButton>
                 <CButton
                   color="secondary"
                   variant="outline"
                   size="sm"
-                  onClick={() => setModal({ tipo: 'subgrupo', grupoId: g.id, paiId: null })}
+                  title="Painel na raiz do grupo, sem subgrupo"
+                  onClick={() => setModal({ tipo: 'painel', subgrupoId: null, grupoId: g.id })}
                 >
                   <CIcon icon={cilPlus} className="me-1" />
-                  Subgrupo
+                  Painel
                 </CButton>
               </Acoes>
             </CCardHeader>
             <CCardBody className="p-0">
-              {g.subgrupos.length === 0 && <p className="menu-vazio">Nenhum subgrupo. Adicione um para criar painéis.</p>}
+              {!!g.paineis?.length && <div className="menu-raiz">{renderPaineis(g.paineis, null, g.id)}</div>}
+              {g.subgrupos.length === 0 && !g.paineis?.length && (
+                <p className="menu-vazio">Nenhum subgrupo nem painel. Adicione um painel na raiz ou um subgrupo.</p>
+              )}
               {g.subgrupos.map((sg, si) => renderSubgrupo(sg, g.subgrupos, si, g.id, null))}
             </CCardBody>
           </CCard>
         ))
       )}
 
-      {modal?.tipo === 'grupo' && (
-        <ModalGrupoMenu item={modal.item} gruposAcesso={gruposAcesso} onFechar={() => setModal(null)} onSalvo={salvo} />
-      )}
+      {modal?.tipo === 'grupo' && <ModalGrupoMenu item={modal.item} gruposAcesso={gruposAcesso} onFechar={() => setModal(null)} onSalvo={salvo} />}
       {modal?.tipo === 'subgrupo' && arvore && (
         <ModalSubgrupo
           item={modal.item}
@@ -310,6 +368,7 @@ export function MenuPage() {
         <ModalPainel
           item={modal.item}
           subgrupoId={modal.subgrupoId}
+          grupoId={modal.grupoId}
           arvore={arvore}
           gruposAcesso={gruposAcesso}
           onFechar={() => setModal(null)}
@@ -327,8 +386,8 @@ export function MenuPage() {
       >
         {excluindo?.tipo === 'painel' ? (
           <>
-            O painel <strong>{excluindo.nome}</strong> sai do menu de todos e suas permissões são apagadas. Se for algo
-            temporário, prefira marcá-lo como inativo.
+            O painel <strong>{excluindo.nome}</strong> sai do menu de todos e suas permissões são apagadas. Se for algo temporário, prefira marcá-lo como
+            inativo.
           </>
         ) : (
           <>
@@ -439,7 +498,11 @@ function Moldura(props: {
           <CModalTitle>{props.titulo}</CModalTitle>
         </CModalHeader>
         <CModalBody>
-          {props.erro && <CAlert color="danger" className="py-2">{props.erro}</CAlert>}
+          {props.erro && (
+            <CAlert color="danger" className="py-2">
+              {props.erro}
+            </CAlert>
+          )}
           {props.children}
         </CModalBody>
         <CModalFooter>
@@ -509,14 +572,7 @@ function ModalGrupoMenu({
         <div className="seletor-icones">
           {ICONES_MENU.map((i) => (
             <label key={i.nome} className={`seletor-icone ${icone === i.nome ? 'ativo' : ''}`} title={i.rotulo}>
-              <input
-                type="radio"
-                name="icone"
-                value={i.nome}
-                checked={icone === i.nome}
-                onChange={() => setIcone(i.nome)}
-                className="visually-hidden"
-              />
+              <input type="radio" name="icone" value={i.nome} checked={icone === i.nome} onChange={() => setIcone(i.nome)} className="visually-hidden" />
               <CIcon icon={i.icone} size="xl" />
               <span className="visually-hidden">{i.rotulo}</span>
             </label>
@@ -546,10 +602,7 @@ function ModalSubgrupo(props: {
   const proprio = props.item ? planos.find((p) => p.id === props.item!.id) : undefined;
   // Destinos possíveis: no mesmo grupo, fora da própria subárvore e sem passar do limite de níveis
   const destinos = planos.filter(
-    (p) =>
-      p.grupoId === grupoId &&
-      !(proprio?.subarvore ?? []).includes(p.id) &&
-      p.nivel + (proprio?.altura ?? 1) <= MAX_NIVEIS_SUBGRUPO,
+    (p) => p.grupoId === grupoId && !(proprio?.subarvore ?? []).includes(p.id) && p.nivel + (proprio?.altura ?? 1) <= MAX_NIVEIS_SUBGRUPO,
   );
 
   return (
@@ -563,8 +616,7 @@ function ModalSubgrupo(props: {
         e.preventDefault();
         const corpo = { nome, menuGrupoId: grupoId, subgrupoPaiId: paiId, grupos };
         enviar(
-          () =>
-            props.item ? api.put(`/admin/menu/subgrupos/${props.item.id}`, corpo) : api.post('/admin/menu/subgrupos', corpo),
+          () => (props.item ? api.put(`/admin/menu/subgrupos/${props.item.id}`, corpo) : api.post('/admin/menu/subgrupos', corpo)),
           props.item ? `${nome} atualizado.` : `Subgrupo ${nome} criado.`,
         );
       }}
@@ -583,7 +635,10 @@ function ModalSubgrupo(props: {
           onChange={setGrupos}
           placeholder="Só os liberados no grupo do menu ou num subgrupo acima"
         />
-        <CFormText>Quem está nesses grupos vê este subgrupo (mesmo vazio) ao publicar uma análise e vê as análises publicadas como públicas aqui. Vale também para os subgrupos de dentro.</CFormText>
+        <CFormText>
+          Quem está nesses grupos vê este subgrupo (mesmo vazio) ao publicar uma análise e vê as análises publicadas como públicas aqui. Vale também para os
+          subgrupos de dentro.
+        </CFormText>
       </div>
       <div className="mb-3">
         <CFormLabel htmlFor="s-grupo">Grupo do menu</CFormLabel>
@@ -612,9 +667,7 @@ function ModalSubgrupo(props: {
             </option>
           ))}
         </CFormSelect>
-        <CFormText>
-          Até {MAX_NIVEIS_SUBGRUPO} níveis de subgrupo. Ao mover, tudo o que está dentro dele vai junto.
-        </CFormText>
+        <CFormText>Até {MAX_NIVEIS_SUBGRUPO} níveis de subgrupo. Ao mover, tudo o que está dentro dele vai junto.</CFormText>
       </div>
     </Moldura>
   );
@@ -622,7 +675,8 @@ function ModalSubgrupo(props: {
 
 function ModalPainel(props: {
   item?: ArvorePainel;
-  subgrupoId: number;
+  subgrupoId: number | null;
+  grupoId: number;
   arvore: ArvoreGrupo[];
   gruposAcesso: GrupoAcesso[];
   onFechar: () => void;
@@ -630,10 +684,13 @@ function ModalPainel(props: {
 }) {
   const [nome, setNome] = useState(props.item?.nome ?? '');
   const [descricao, setDescricao] = useState(props.item?.descricao ?? '');
-  const [subgrupoId, setSubgrupoId] = useState(props.subgrupoId);
+  /** s<id> = subgrupo; g<id> = raiz do grupo */
+  const [local, setLocal] = useState(props.subgrupoId ? `s${props.subgrupoId}` : `g${props.grupoId}`);
   const [ativo, setAtivo] = useState(props.item?.ativo ?? true);
   const [grupos, setGrupos] = useState<number[]>(props.item?.grupos ?? []);
-  const [visibilidade, setVisibilidade] = useState(props.item?.visibilidade === 'privado' ? 'privado' : 'subgrupo');
+  const [visibilidade, setVisibilidade] = useState(
+    props.item?.visibilidade === 'privado' ? 'privado' : props.item?.visibilidade === 'grupos' ? 'grupos' : 'subgrupo',
+  );
   const deAnalise = !!props.item?.analiseId;
   const { erro, salvando, enviar } = useEnvio(props.onSalvo);
 
@@ -647,7 +704,15 @@ function ModalPainel(props: {
       tamanho="lg"
       onEnviar={(e) => {
         e.preventDefault();
-        const corpo = { nome, descricao: descricao || null, menuSubgrupoId: subgrupoId, ativo, grupos, ...(deAnalise ? { visibilidade } : {}) };
+        const corpo = {
+          nome,
+          descricao: descricao || null,
+          menuSubgrupoId: local.startsWith('s') ? Number(local.slice(1)) : null,
+          menuGrupoId: local.startsWith('g') ? Number(local.slice(1)) : null,
+          ativo,
+          grupos,
+          ...(deAnalise ? { visibilidade } : {}),
+        };
         enviar(
           () => (props.item ? api.put(`/admin/menu/paineis/${props.item.id}`, corpo) : api.post('/admin/menu/paineis', corpo)),
           props.item ? `${nome} atualizado.` : `Painel ${nome} criado.`,
@@ -661,11 +726,12 @@ function ModalPainel(props: {
         </div>
         <div className="col-md-6">
           <CFormLabel htmlFor="p-subgrupo">Local no menu</CFormLabel>
-          <CFormSelect id="p-subgrupo" value={subgrupoId} onChange={(e) => setSubgrupoId(Number(e.target.value))}>
+          <CFormSelect id="p-subgrupo" value={local} onChange={(e) => setLocal(e.target.value)}>
             {props.arvore.map((g) => (
               <optgroup key={g.id} label={g.nome}>
+                <option value={`g${g.id}`}>{g.nome} (raiz)</option>
                 {planificar([g]).map((s) => (
-                  <option key={s.id} value={s.id}>
+                  <option key={s.id} value={`s${s.id}`}>
                     {g.nome} › {s.caminho}
                   </option>
                 ))}
@@ -675,35 +741,31 @@ function ModalPainel(props: {
         </div>
         <div className="col-12">
           <CFormLabel htmlFor="p-descricao">Descrição (opcional)</CFormLabel>
-          <CFormInput
-            id="p-descricao"
-            value={descricao}
-            maxLength={255}
-            onChange={(e) => setDescricao(e.target.value)}
-          />
+          <CFormInput id="p-descricao" value={descricao} maxLength={255} onChange={(e) => setDescricao(e.target.value)} />
           <CFormText>Aparece abaixo do título do painel.</CFormText>
         </div>
         {deAnalise ? (
-        <div className="col-12">
-          <CFormLabel htmlFor="p-visibilidade">Quem vê</CFormLabel>
-          <CFormSelect id="p-visibilidade" value={visibilidade} onChange={(e) => setVisibilidade(e.target.value as 'subgrupo' | 'privado')}>
-            <option value="subgrupo">Público: todos com acesso a este subgrupo do menu</option>
-            <option value="privado">Privado: só quem publicou{props.item?.donoNome ? ` (${props.item.donoNome})` : ''}</option>
-          </CFormSelect>
-          <CFormText>Painel publicado a partir de uma análise: o acesso segue o subgrupo do menu, não os grupos do painel.</CFormText>
-        </div>
+          <div className="col-12">
+            <CFormLabel htmlFor="p-visibilidade">Quem vê</CFormLabel>
+            <CFormSelect id="p-visibilidade" value={visibilidade} onChange={(e) => setVisibilidade(e.target.value as 'subgrupo' | 'privado' | 'grupos')}>
+              <option value="subgrupo">Público: todos com acesso a este local do menu</option>
+              {props.item?.visibilidade === 'grupos' && <option value="grupos">Só os grupos escolhidos na aprovação</option>}
+              <option value="privado">Privado: só quem publicou{props.item?.donoNome ? ` (${props.item.donoNome})` : ''}</option>
+            </CFormSelect>
+            <CFormText>Painel publicado a partir de uma análise: o acesso segue o subgrupo do menu, não os grupos do painel.</CFormText>
+          </div>
         ) : (
-        <div className="col-12">
-                    <SeletorMultiplo
-            id="p-grupos"
-                rotulo="Grupos com acesso"
-            opcoes={props.gruposAcesso.map((g) => ({ value: g.id, label: g.nome }))}
-            valor={grupos}
-            onChange={setGrupos}
-            placeholder={props.gruposAcesso.length ? 'Selecione os grupos' : 'Nenhum grupo de acesso cadastrado'}
-          />
-          <CFormText>Sem nenhum grupo, só Gestores e Desenvolvedores veem o painel.</CFormText>
-        </div>
+          <div className="col-12">
+            <SeletorMultiplo
+              id="p-grupos"
+              rotulo="Grupos com acesso"
+              opcoes={props.gruposAcesso.map((g) => ({ value: g.id, label: g.nome }))}
+              valor={grupos}
+              onChange={setGrupos}
+              placeholder={props.gruposAcesso.length ? 'Selecione os grupos' : 'Nenhum grupo de acesso cadastrado'}
+            />
+            <CFormText>Sem nenhum grupo, só Gestores e Desenvolvedores veem o painel.</CFormText>
+          </div>
         )}
         <div className="col-12">
           <CFormSwitch id="p-ativo" label="Painel ativo" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} />

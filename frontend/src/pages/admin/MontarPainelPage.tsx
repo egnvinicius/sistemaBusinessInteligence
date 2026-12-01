@@ -37,7 +37,8 @@ import { ehDesenvolvedor } from '../../types';
 import { EditorFiltrosVisual } from '../../components/paineis/EditorFiltrosVisual';
 import { EditorCalculadas, semReferencias, useCalculadas } from '../../components/paineis/ColunasCalculadas';
 import { IncluirExistente, type ObjetoExistente } from '../../components/paineis/IncluirExistente';
-import { EditorDrills, JanelaDrill, TIPOS_DRILL, type DrillConfig, type RespostaDrill } from '../../components/paineis/Drills';
+import { JanelaDrill, type RespostaDrill } from '../../components/paineis/Drills';
+import { DrillsDoPainel } from '../../components/paineis/ObjetosPainel';
 import { SeletorFormato } from '../../components/paineis/SeletorFormato';
 import { alturaParaImagem } from '../../lib/ajusteImagem';
 import { aplicarComCalculadas, calculadasDaOrigem, unificarCalculadas, usosDaCalculada } from '../../lib/calculadasCompartilhadas';
@@ -68,7 +69,8 @@ interface FiltroResumo {
 /** Visual de outro painel, achado pela busca do "Incluir existente" */
 interface ObjetoPainel extends ObjetoExistente {
   consultaId: number;
-  painelId: number;
+  painelId: number | null;
+  objetoId: number | null;
   filtros: { id: number; nome: string }[];
 }
 
@@ -183,7 +185,15 @@ export function MontarPainelPage() {
   /** Ações de um visual (usadas pela barra do visual e pelo menu do botão direito) */
   const duplicar = (v: VisualMontagem) =>
     alterar((a) => [...a, { ...v, chave: novaChave(), titulo: `${v.titulo} (cópia)`, layout: { ...v.layout, y: a.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0) } }]);
-  const remover = (v: VisualMontagem) => alterar((a) => a.filter((x) => x.chave !== v.chave));
+  /** Remove o visual, com "Reverter" no aviso para o caso de engano */
+  const remover = (v: VisualMontagem) => {
+    const pos = visuais.findIndex((x) => x.chave === v.chave);
+    alterar((a) => a.filter((x) => x.chave !== v.chave));
+    avisar(`"${v.titulo || 'Visual'}" removido.`, 'info', {
+      rotulo: 'Reverter',
+      executar: () => alterar((a) => (a.some((x) => x.chave === v.chave) ? a : [...a.slice(0, pos), v, ...a.slice(pos)])),
+    });
+  };
 
   // Menu do botão direito: atalhos do painel e, sobre um visual, os dele
   useMenuContexto((alvo) => {
@@ -229,11 +239,20 @@ export function MontarPainelPage() {
     setSalvando(true);
     setErro(null);
     try {
-      await api.put(`/paineis/${id}/montagem`, {
+      const r = await api.put<{ visuais?: { id: number; config: Record<string, any> }[] }>(`/paineis/${id}/montagem`, {
         ...fundos,
         filtros: filtrosIds,
         visuais: visuais.map(({ tipo, titulo, consultaId, config, layout }) => ({ tipo, titulo, consultaId, config, layout })),
+        // Visuais salvos que continuam: os que saíram vão para a biblioteca de objetos como "sem uso"
+        mantidos: visuais.filter((v) => /^\d+$/.test(v.chave)).map((v) => Number(v.chave)),
       });
+      // O servidor grava os visuais com ids novos (e as drills apontando para objetos): a tela passa a usá-los
+      const salvos = r.data.visuais;
+      if (salvos?.length === visuais.length) {
+        const chaves = new Map(visuais.map((v, i) => [v.chave, String(salvos[i].id)]));
+        setVisuais((vs) => vs.map((v) => (chaves.has(v.chave) ? { ...v, chave: chaves.get(v.chave)!, config: salvos[visuais.indexOf(v)]?.config ?? v.config } : v)));
+        setPrevias((ps) => Object.fromEntries(Object.entries(ps).map(([k, val]) => [chaves.get(k) ?? k, val])));
+      }
       setAlterado(false);
       avisar('Painel salvo. Quem tem acesso já vê a nova versão.');
     } catch (e) {
@@ -273,11 +292,11 @@ export function MontarPainelPage() {
   const fundo = visuais.reduce((m, v) => Math.max(m, v.layout.y + v.layout.h), 0);
 
   /** Busca e prévia dos visuais de outros painéis (Incluir existente e drills) */
-  const buscarObjetos = async (busca: string, tipo: TipoVisual | ''): Promise<ObjetoPainel[]> => {
-    const r = await api.get('/paineis/montagem/objetos', { params: { busca, tipo: tipo || undefined, painelId: painel.id } });
+  const buscarObjetos = async (busca: string, tipo: TipoVisual | '', origem: number | ''): Promise<ObjetoPainel[]> => {
+    const r = await api.get('/paineis/montagem/objetos', { params: { busca, tipo: tipo || undefined, painelId: painel.id, consultaId: origem || undefined } });
     return r.data.map((o: any) => ({
       ...o,
-      origem: o.painelId === painel.id ? `${o.painelNome} (este painel)` : o.painelNome,
+      origem: o.objetoId ? 'Biblioteca de objetos' : o.painelId === painel.id ? `${o.painelNome} (este painel)` : o.painelNome,
       detalhe: semConsulta(o.tipo) ? o.local : [o.local, o.consultaNome].filter(Boolean).join(' · '),
     }));
   };
@@ -505,36 +524,12 @@ export function MontarPainelPage() {
       )}
 
       {drillsDe && (
-        <EditorDrills
+        <DrillsDoPainel
           titulo={drillsDe.titulo}
-          origem={{ tipo: drillsDe.tipo, fonteId: drillsDe.consultaId, config: drillsDe.config }}
+          origem={{ tipo: drillsDe.tipo, consultaId: drillsDe.consultaId, config: drillsDe.config }}
           drills={drillsDe.config.drills ?? []}
-          campoFonte="consultaId"
-          colunasDe={(id) => consultas.find((c) => c.id === id)?.colunas}
-          nomeFonte={(id) => consultas.find((c) => c.id === id)?.nome}
-          podeLigar={ehDesenvolvedor(usuario)}
-          incluir={(escolher, fechar) => (
-            <IncluirExistente<ObjetoPainel>
-              tituloJanela="Escolha o visual da drill"
-              destino={{ no: 'como drill', neste: 'na drill' }}
-              tipos={TIPOS.filter((t) => (TIPOS_DRILL as string[]).includes(t.tipo))}
-              buscar={async (busca, tipo) => (await buscarObjetos(busca, tipo)).filter((o) => !semConsulta(o.tipo))}
-              previa={(o) => previaObjeto(o, false)}
-              onFechar={fechar}
-              onIncluir={(o, titulo) => escolher({ tipo: o.tipo as DrillConfig['visual']['tipo'], titulo, fonteId: o.consultaId, config: o.config })}
-            />
-          )}
-          editar={(dv, aplicar, fechar) => (
-            <EditorVisual
-              painelId={painel.id}
-              inicial={{ chave: 'drill', tipo: dv.tipo, titulo: dv.titulo, consultaId: Number(dv.consultaId), config: dv.config, layout: { x: 0, y: 0, w: 12, h: 10 } }}
-              consultas={consultas}
-              filtrosIds={filtrosIds}
-              novo={false}
-              onFechar={fechar}
-              onAplicar={(nv) => aplicar({ tipo: nv.tipo as DrillConfig['visual']['tipo'], titulo: nv.titulo, consultaId: nv.consultaId, config: nv.config })}
-            />
-          )}
+          consultas={consultas}
+          painelId={painel.id}
           onFechar={() => setDrillsDe(null)}
           onAplicar={(lista) => {
             alterar((a) => a.map((x) => (x.chave === drillsDe.chave ? { ...x, config: { ...x.config, drills: lista } } : x)));
@@ -567,6 +562,7 @@ export function MontarPainelPage() {
           destino={{ no: 'no painel', neste: 'neste painel' }}
           tipos={TIPOS}
           buscar={buscarObjetos}
+          origens={consultas.map((c) => ({ id: c.id, nome: c.nome }))}
           previa={(o) => previaObjeto(o, levarFiltros)}
           extra={(o) => {
             const faltam = o.filtros.filter((x) => !filtrosIds.includes(x.id));
@@ -672,6 +668,7 @@ export function EditorVisual({
   rotuloOrigem = 'Consulta',
   outros = [],
   alcance = 'painel',
+  textoAplicar,
 }: {
   /** Os demais visuais do painel/análise: as colunas calculadas valem para todos os da mesma origem */
   outros?: VisualMontagem[];
@@ -688,6 +685,8 @@ export function EditorVisual({
   onAplicar: (v: VisualMontagem) => void;
   /** Prévia do visual; sem ela, usa a prévia do montador de painéis */
   buscarPrevia?: PreviaVisual;
+  /** Texto do botão de confirmar (padrão: "Adicionar ao painel" / "Aplicar") */
+  textoAplicar?: string;
 }) {
   // Começa com as colunas calculadas já usadas pelos outros visuais da mesma origem
   const [v, setV] = useState(() => unificarCalculadas([...outros.filter((o) => o.chave !== inicial.chave), inicial]).find((x) => x.chave === inicial.chave)!);
@@ -704,7 +703,9 @@ export function EditorVisual({
   const numericas = colunas.filter((x) => x.tipo === 'numero');
   const valores: ColunaConsulta[] = [...numericas, ...calc.agregadas];
   const valoresContagem: ColunaConsulta[] = [...colunas, ...calc.agregadas];
-  const nomeColuna = calc.nomeDe;
+  /** Nome que aparece nos seletores: o "Nome exibido" do visual (alias) ou o nome da coluna mais legível */
+  const nomeColuna = (n: string) =>
+    (c.rotulos?.[n] as string | undefined)?.trim() || (colunas.find((x) => x.nome === n) as { descricao?: string | null } | undefined)?.descricao?.trim() || calc.nomeDe(n);
   const tipoDe = (n: string) => [...colunas, ...calc.agregadas].find((x) => x.nome === n)?.tipo;
   /** Formato próprio de uma coluna (vazio = o do visual) */
   const setFormatoColuna = (coluna: string, valor: string | null) =>
@@ -842,7 +843,7 @@ export function EditorVisual({
               <div key={x.nome} className="colunas-tabela-linha">
                 <CFormCheck
                   id={`m-med-${x.nome}`}
-                  label={calc.rotulos[x.nome] ?? x.nome}
+                  label={<span title={`Coluna no banco: ${x.nome}`}>{nomeColuna(x.nome)}</span>}
                   checked={marcada}
                   disabled={!marcada && medidasSel.length >= 8}
                   onChange={(e) => setC('medidas', e.target.checked ? [...medidasSel, x.nome] : medidasSel.filter((m) => m !== x.nome))}
@@ -1261,7 +1262,7 @@ export function EditorVisual({
                 <fieldset className="mb-3">
                   <legend className="form-label fs-6">Colunas (nenhuma marcada = todas)</legend>
                   <div className="colunas-tabela com-formato com-total">
-                    <span className="colunas-tabela-cab">Coluna no banco</span>
+                    <span className="colunas-tabela-cab">Coluna</span>
                     <span className="colunas-tabela-cab">Nome exibido</span>
                     <span className="colunas-tabela-cab">Formato</span>
                     <span className="colunas-tabela-cab">Total</span>
@@ -1272,7 +1273,7 @@ export function EditorVisual({
                         <div key={x.nome} className="colunas-tabela-linha">
                           <CFormCheck
                             id={`m-col-${x.nome}`}
-                            label={calc.rotulos[x.nome] ?? x.nome}
+                            label={<span title={`Coluna no banco: ${x.nome}`}>{nomeColuna(x.nome)}</span>}
                             checked={marcada}
                             onChange={(e) => {
                               const lista = e.target.checked ? [...(c.colunas ?? []), x.nome] : (c.colunas ?? []).filter((m: string) => m !== x.nome);
@@ -1357,6 +1358,7 @@ export function EditorVisual({
             regras={c.destaques ?? []}
             colunas={colunas}
             colunasExibidas={(c.colunas ?? []).length ? c.colunas : colunas.map((x) => x.nome)}
+            nomeDe={nomeColuna}
             onChange={(r) => setC('destaques', r)}
           />
         )}
@@ -1371,7 +1373,7 @@ export function EditorVisual({
           Cancelar
         </CButton>
         <CButton color="primary" onClick={aplicar}>
-          {novo ? 'Adicionar ao painel' : 'Aplicar'}
+          {textoAplicar ?? (novo ? 'Adicionar ao painel' : 'Aplicar')}
         </CButton>
       </CModalFooter>
     </CModal>

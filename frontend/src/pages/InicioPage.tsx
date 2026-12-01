@@ -73,6 +73,17 @@ export function InicioPage() {
                       <CIcon icon={iconeDoMenu(g.icone)} className="atalho-grupo-icone" />
                       {g.nome}
                     </h2>
+                    {!!g.paineis?.length && (
+                      <div className="atalho-subgrupo">
+                        <ul>
+                          {g.paineis.map((p) => (
+                            <li key={p.id}>
+                              <Link to={`/painel/${p.id}`}>{p.nome}</Link>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                     {g.subgrupos.map((s) => (
                       <AtalhoSubgrupo key={s.id} s={s} caminho={[]} />
                     ))}

@@ -44,7 +44,7 @@ import { useTituloPagina } from '../../contexts/AparenciaContext';
 import { BarraFiltros, type ValoresFiltros } from '../../components/paineis/BarraFiltros';
 import { EditorFiltrosVisual } from '../../components/paineis/EditorFiltrosVisual';
 import { IncluirExistente, type ObjetoExistente } from '../../components/paineis/IncluirExistente';
-import { EditorDrills, JanelaDrill, TIPOS_DRILL, type DrillConfig, type RespostaDrill } from '../../components/paineis/Drills';
+import { EditorDrills, JanelaDrill, TIPOS_DRILL, type TipoDrill, type RespostaDrill } from '../../components/paineis/Drills';
 import { useAuth } from '../../contexts/AuthContext';
 import { ehDesenvolvedor } from '../../types';
 import { useMenuContexto, visualDoAlvo, type ItemMenu } from '../../components/MenuContexto';
@@ -297,7 +297,15 @@ export function AnalisePage() {
         layout: { ...v.layout, x: 0, y: a.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0) },
       },
     ]);
-  const remover = (v: VisualMontagem) => alterar((a) => a.filter((x) => x.chave !== v.chave));
+  /** Remove o visual, com "Reverter" no aviso para o caso de engano */
+  const remover = (v: VisualMontagem) => {
+    const pos = visuais.findIndex((x) => x.chave === v.chave);
+    alterar((a) => a.filter((x) => x.chave !== v.chave));
+    avisar(`"${v.titulo || 'Visual'}" removido.`, 'info', {
+      rotulo: 'Reverter',
+      executar: () => alterar((a) => (a.some((x) => x.chave === v.chave) ? a : [...a.slice(0, pos), v, ...a.slice(pos)])),
+    });
+  };
 
   // Menu do botão direito: atalhos da análise e, sobre um visual, os dele
   useMenuContexto((alvo) => {
@@ -565,9 +573,9 @@ export function AnalisePage() {
   const pares = cubos.flatMap((a, i) => cubos.slice(i + 1).map((b) => [a, b] as const));
 
   /** Busca e prévia dos visuais das análises do usuário (Incluir existente e drills) */
-  const buscarObjetos = async (texto: string, tipo: string): Promise<ObjetoAnalise[]> => {
+  const buscarObjetos = async (texto: string, tipo: string, origem: number | '' = ''): Promise<ObjetoAnalise[]> => {
     const r = await api.get('/analises/objetos', { params: { busca: texto, tipo: tipo || undefined, analiseId: id } });
-    return r.data.map((o: any) => ({
+    return r.data.filter((o: any) => !origem || o.cuboId === origem).map((o: any) => ({
       ...o,
       origem: String(o.analiseId) === id ? `${o.analiseNome} (esta análise)` : o.analiseNome,
       detalhe: o.tipo === 'imagem' ? 'Imagem' : o.tipo === 'texto' ? 'Texto' : o.cuboNome,
@@ -999,6 +1007,8 @@ export function AnalisePage() {
           destino={{ no: 'na análise', neste: 'nesta análise' }}
           tipos={TIPOS}
           buscar={buscarObjetos}
+          origens={(cubosLiberados ?? cubos).map((c) => ({ id: c.id, nome: c.nome }))}
+          rotuloOrigem="Cubo"
           previa={previaObjeto}
           extra={(o) =>
             !semConsulta(o.tipo) && !cubosIds.includes(o.cuboId) ? (
@@ -1031,7 +1041,9 @@ export function AnalisePage() {
               tituloJanela="Escolha o visual da drill"
               destino={{ no: 'como drill', neste: 'na drill' }}
               tipos={TIPOS.filter((t) => (TIPOS_DRILL as string[]).includes(t.tipo))}
-              buscar={async (texto, tipo) => (await buscarObjetos(texto, tipo)).filter((o) => !semConsulta(o.tipo))}
+              buscar={async (texto, tipo, origem) => (await buscarObjetos(texto, tipo, origem)).filter((o) => !semConsulta(o.tipo))}
+              origens={(cubosLiberados ?? cubos).map((c) => ({ id: c.id, nome: c.nome }))}
+              rotuloOrigem="Cubo"
               previa={previaObjeto}
               extra={(o) =>
                 !cubosIds.includes(o.cuboId) ? <div className="form-text mt-2">O cubo "{o.cuboNome}" entra também nesta análise, para a drill poder ler os dados dele.</div> : null
@@ -1039,7 +1051,7 @@ export function AnalisePage() {
               onFechar={fechar}
               onIncluir={(o, titulo) => {
                 if (!cubosIds.includes(o.cuboId)) mudarModelo(setCubosIds, (l) => (l.includes(o.cuboId) ? l : [...l, o.cuboId]));
-                escolher({ tipo: o.tipo as DrillConfig['visual']['tipo'], titulo, fonteId: o.cuboId, config: o.config });
+                escolher({ tipo: o.tipo as TipoDrill, titulo, fonteId: o.cuboId, config: o.config });
               }}
             />
           )}
@@ -1052,7 +1064,7 @@ export function AnalisePage() {
               buscarPrevia={buscarPrevia}
               alcance="análise"
               onFechar={fechar}
-              onAplicar={(nv) => aplicar({ tipo: nv.tipo as DrillConfig['visual']['tipo'], titulo: nv.titulo, cuboId: nv.consultaId, config: nv.config })}
+              onAplicar={(nv) => aplicar({ tipo: nv.tipo as TipoDrill, titulo: nv.titulo, cuboId: nv.consultaId, config: nv.config })}
             />
           )}
           onFechar={() => setDrillsDe(null)}

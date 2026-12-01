@@ -1,3 +1,4 @@
+import { arquivarVisuais } from './paineis.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { pool, query } from '../db/pool.js';
@@ -18,14 +19,22 @@ export const MAX_NIVEIS_SUBGRUPO = 3;
  * - subgrupo (análise publicada como pública): quem tem acesso ao subgrupo do menu;
  * - privado (análise publicada só para o dono): o dono e os Desenvolvedores.
  */
+/** Próxima ordem no local do menu ($5 = subgrupo, $6 = grupo na raiz) */
+export const PROXIMA_ORDEM_PAINEL = `(SELECT COALESCE(MAX(ordem), -1) + 1 FROM paineis
+   WHERE menu_subgrupo_id IS NOT DISTINCT FROM $5::int AND menu_grupo_id IS NOT DISTINCT FROM $6::int)`;
+
 export const SQL_VISIVEIS = `
-  SELECT p.id, p.nome, p.descricao, p.menu_subgrupo_id, p.fundo_claro, p.fundo_escuro, p.analise_id, p.visibilidade, p.dono_id
+  SELECT p.id, p.nome, p.descricao, p.menu_subgrupo_id, p.menu_grupo_id, p.fundo_claro, p.fundo_escuro, p.analise_id, p.visibilidade, p.dono_id, p.aprovacao
     FROM paineis p
    WHERE p.ativo
+     -- Publicado por usuário e ainda não aprovado: só quem publicou (e quem aprova) abre
+     AND (p.aprovacao = 'aprovado' OR p.dono_id = $1 OR $2::boolean)
      AND CASE p.visibilidade
            WHEN 'privado' THEN p.dono_id = $1
                             OR EXISTS (SELECT 1 FROM usuarios ux WHERE ux.id = $1 AND ux.perfil = 'desenvolvedor')
-           WHEN 'subgrupo' THEN $2::boolean OR p.dono_id = $1 OR usuario_acessa_subgrupo($1, p.menu_subgrupo_id)
+           WHEN 'subgrupo' THEN $2::boolean OR p.dono_id = $1
+                            OR (CASE WHEN p.menu_subgrupo_id IS NULL THEN usuario_acessa_grupo($1, p.menu_grupo_id)
+                                     ELSE usuario_acessa_subgrupo($1, p.menu_subgrupo_id) END)
            ELSE $2::boolean
                 OR EXISTS (SELECT 1
                              FROM painel_permissao pp
@@ -76,10 +85,15 @@ export async function rotasMenuUsuario(app: FastifyInstance) {
     const [{ grupos, subgrupos }, { rows: paineis }] = await Promise.all([
       carregarEstrutura(),
       // Privados de outras pessoas (que o Desenvolvedor pode abrir) não poluem o menu dele
-      query(`${SQL_VISIVEIS} AND (p.visibilidade <> 'privado' OR p.dono_id = $1) ORDER BY p.ordem, LOWER(p.nome)`, [request.user.sub, u.veTudo]),
+      // Pendentes de aprovação só aparecem no menu de quem publicou
+      query(`${SQL_VISIVEIS} AND (p.visibilidade <> 'privado' OR p.dono_id = $1) AND (p.aprovacao = 'aprovado' OR p.dono_id = $1) ORDER BY p.ordem, LOWER(p.nome)`, [
+        request.user.sub,
+        u.veTudo,
+      ]),
     ]);
 
-    // Monta Grupo › Subgrupo (› Subgrupo…) › Painel; níveis sem painel visível não aparecem
+    const itemMenu = (p: any) => ({ id: p.id, nome: p.nome, privado: p.visibilidade === 'privado', pendente: p.aprovacao !== 'aprovado' ? p.aprovacao : undefined });
+    // Monta Grupo › Subgrupo (› Subgrupo…) › Painel (ou Grupo › Painel, na raiz); níveis sem painel visível não aparecem
     const montar = (paiId: number | null, grupoId: number): any[] =>
       subgrupos
         .filter((s) => s.menu_grupo_id === grupoId && s.subgrupo_pai_id === paiId)
@@ -87,15 +101,13 @@ export async function rotasMenuUsuario(app: FastifyInstance) {
           id: s.id,
           nome: s.nome,
           subgrupos: montar(s.id, grupoId),
-          paineis: paineis
-            .filter((p) => p.menu_subgrupo_id === s.id)
-            .map((p) => ({ id: p.id, nome: p.nome, privado: p.visibilidade === 'privado' })),
+          paineis: paineis.filter((p) => p.menu_subgrupo_id === s.id).map(itemMenu),
         }))
         .filter((s) => s.paineis.length || s.subgrupos.length);
 
     return grupos
-      .map((g) => ({ id: g.id, nome: g.nome, icone: g.icone, subgrupos: montar(null, g.id) }))
-      .filter((g) => g.subgrupos.length);
+      .map((g) => ({ id: g.id, nome: g.nome, icone: g.icone, subgrupos: montar(null, g.id), paineis: paineis.filter((p) => p.menu_grupo_id === g.id).map(itemMenu) }))
+      .filter((g) => g.subgrupos.length || g.paineis.length);
   });
 
   app.get('/paineis/:id', async (request, reply) => {
@@ -108,13 +120,14 @@ export async function rotasMenuUsuario(app: FastifyInstance) {
     if (!rows[0]) return reply.code(404).send({ erro: 'Painel não encontrado ou sem permissão de acesso.' });
     const r = rows[0];
     const { grupos, subgrupos } = await carregarEstrutura();
-    const caminho = caminhoDo(r.menu_subgrupo_id, subgrupos);
-    const grupo = grupos.find((g) => g.id === caminho[0]?.menu_grupo_id);
+    const caminho = r.menu_subgrupo_id ? caminhoDo(r.menu_subgrupo_id, subgrupos) : [];
+    const grupo = grupos.find((g) => g.id === (r.menu_grupo_id ?? caminho[0]?.menu_grupo_id));
     await registrarAuditoria({ usuarioId: request.user.sub, acao: 'painel_acessado', entidade: 'paineis', detalhes: { id }, ip: request.ip });
     return {
       id: r.id,
       nome: r.nome,
       descricao: r.descricao,
+      aprovacao: r.aprovacao,
       grupo: { id: grupo?.id, nome: grupo?.nome },
       caminho: caminho.map((s) => ({ id: s.id, nome: s.nome })),
     };
@@ -153,7 +166,9 @@ async function gravarAcesso(tipo: 'grupo' | 'subgrupo', id: number, grupos: numb
   }
 }
 const painelSchema = z.object({
-  menuSubgrupoId: z.number().int().positive(),
+  /** Subgrupo do menu; nulo = raiz do grupo (menuGrupoId) */
+  menuSubgrupoId: z.number().int().positive().nullable().default(null),
+  menuGrupoId: z.number().int().positive().nullable().default(null),
   nome: z.string().trim().min(1, 'Informe o nome do painel.').max(120),
   descricao: z
     .string()
@@ -168,7 +183,7 @@ const painelSchema = z.object({
   visibilidade: z.enum(['grupos', 'subgrupo', 'privado']).optional(),
   /** Publicar uma análise como painel (só na criação; a análise precisa ser de quem publica) */
   analiseId: z.number().int().positive().nullable().optional(),
-});
+}).refine((d) => !!d.menuSubgrupoId !== !!d.menuGrupoId, 'Escolha onde o painel fica no menu.');
 const reordenarSchema = z.object({
   tipo: z.enum(['grupo', 'subgrupo', 'painel']),
   ids: z.array(z.number().int().positive()).min(1).max(1000),
@@ -179,7 +194,7 @@ const TABELA = { grupo: 'menu_grupos', subgrupo: 'menu_subgrupos', painel: 'pain
 const DUPLICADO = {
   grupo: 'Já existe um grupo de menu com esse nome.',
   subgrupo: 'Já existe um subgrupo com esse nome neste mesmo nível.',
-  painel: 'Já existe um painel com esse nome neste subgrupo.',
+  painel: 'Já existe um painel com esse nome neste local do menu.',
 };
 
 export async function rotasMenuAdmin(app: FastifyInstance) {
@@ -194,7 +209,7 @@ export async function rotasMenuAdmin(app: FastifyInstance) {
     const [{ grupos, subgrupos }, { rows: paineis }, { rows: acessoGrupo }, { rows: acessoSub }] = await Promise.all([
       carregarEstrutura(),
       query(
-        `SELECT p.id, p.menu_subgrupo_id, p.nome, p.descricao, p.ativo, p.analise_id AS "analiseId", p.visibilidade,
+        `SELECT p.id, p.menu_subgrupo_id, p.menu_grupo_id, p.nome, p.descricao, p.ativo, p.analise_id AS "analiseId", p.visibilidade, p.aprovacao,
                 u.nome AS "donoNome",
                 COALESCE(array_agg(pp.grupo_usuario_id ORDER BY pp.grupo_usuario_id)
                          FILTER (WHERE pp.grupo_usuario_id IS NOT NULL), '{}') AS grupos
@@ -209,6 +224,17 @@ export async function rotasMenuAdmin(app: FastifyInstance) {
       query('SELECT menu_grupo_id AS id, grupo_usuario_id AS g FROM menu_grupo_permissao'),
       query('SELECT menu_subgrupo_id AS id, grupo_usuario_id AS g FROM menu_subgrupo_permissao'),
     ]);
+    const itemAdmin = (p: any) => ({
+      id: p.id,
+      nome: p.nome,
+      descricao: p.descricao,
+      ativo: p.ativo,
+      grupos: p.grupos,
+      analiseId: p.analiseId ?? null,
+      visibilidade: p.visibilidade,
+      aprovacao: p.aprovacao,
+      donoNome: p.donoNome,
+    });
     const acesso = (lista: { id: number; g: number }[], id: number) => lista.filter((x) => x.id === id).map((x) => x.g).sort((a, b) => a - b);
     const montar = (paiId: number | null, grupoId: number, nivel: number): any[] =>
       subgrupos
@@ -219,20 +245,16 @@ export async function rotasMenuAdmin(app: FastifyInstance) {
           nivel,
           grupos: acesso(acessoSub, s.id),
           subgrupos: montar(s.id, grupoId, nivel + 1),
-          paineis: paineis
-            .filter((p) => p.menu_subgrupo_id === s.id)
-            .map((p) => ({
-              id: p.id,
-              nome: p.nome,
-              descricao: p.descricao,
-              ativo: p.ativo,
-              grupos: p.grupos,
-              analiseId: p.analiseId ?? null,
-              visibilidade: p.visibilidade,
-              donoNome: p.donoNome,
-            })),
+          paineis: paineis.filter((p) => p.menu_subgrupo_id === s.id).map(itemAdmin),
         }));
-    return grupos.map((g) => ({ id: g.id, nome: g.nome, icone: g.icone, grupos: acesso(acessoGrupo, g.id), subgrupos: montar(null, g.id, 1) }));
+    return grupos.map((g) => ({
+      id: g.id,
+      nome: g.nome,
+      icone: g.icone,
+      grupos: acesso(acessoGrupo, g.id),
+      subgrupos: montar(null, g.id, 1),
+      paineis: paineis.filter((p) => p.menu_grupo_id === g.id).map(itemAdmin),
+    }));
   });
 
   /* ---------- Grupos do menu ---------- */
@@ -274,9 +296,15 @@ export async function rotasMenuAdmin(app: FastifyInstance) {
   app.delete('/grupos/:id', async (request, reply) => {
     const id = lerId(request.params, reply);
     if (!id) return;
-    const { rows } = await query('SELECT COUNT(*) AS n FROM menu_subgrupos WHERE menu_grupo_id = $1', [id]);
+    const { rows } = await query(
+      'SELECT (SELECT COUNT(*) FROM menu_subgrupos WHERE menu_grupo_id = $1) AS n, (SELECT COUNT(*) FROM paineis WHERE menu_grupo_id = $1) AS p',
+      [id],
+    );
     if (Number(rows[0].n) > 0) {
       return reply.code(409).send({ erro: 'Este grupo ainda tem subgrupos. Exclua ou mova os subgrupos antes.' });
+    }
+    if (Number(rows[0].p) > 0) {
+      return reply.code(409).send({ erro: 'Este grupo ainda tem painéis na raiz. Exclua ou mova os painéis antes.' });
     }
     const { rowCount } = await query('DELETE FROM menu_grupos WHERE id = $1', [id]);
     if (!rowCount) return reply.code(404).send({ erro: 'Grupo de menu não encontrado.' });
@@ -422,20 +450,20 @@ export async function rotasMenuAdmin(app: FastifyInstance) {
       await client.query('BEGIN');
       if (painelId) {
         if (d.visibilidade) {
-          // Só painel de análise usa público/privado; os montados seguem por grupos de acesso
+          // Só painel de análise usa público/privado (ou grupos, escolhidos na aprovação); os montados seguem por grupos de acesso
           await client.query(
             `UPDATE paineis SET visibilidade = CASE WHEN analise_id IS NULL THEN 'grupos' ELSE $2 END WHERE id = $1`,
-            [painelId, d.visibilidade === 'grupos' ? 'subgrupo' : d.visibilidade],
+            [painelId, d.visibilidade],
           );
         }
         const { rowCount } = await client.query(
           `UPDATE paineis SET nome = $2, descricao = $3, ativo = $4, atualizado_em = NOW(),
-                  ordem = CASE WHEN menu_subgrupo_id <> $5
-                               THEN (SELECT COALESCE(MAX(ordem), -1) + 1 FROM paineis WHERE menu_subgrupo_id = $5)
+                  ordem = CASE WHEN menu_subgrupo_id IS DISTINCT FROM $5::int OR menu_grupo_id IS DISTINCT FROM $6::int
+                               THEN ${PROXIMA_ORDEM_PAINEL}
                                ELSE ordem END,
-                  menu_subgrupo_id = $5
+                  menu_subgrupo_id = $5, menu_grupo_id = $6
             WHERE id = $1`,
-          [painelId, d.nome, d.descricao, d.ativo, d.menuSubgrupoId],
+          [painelId, d.nome, d.descricao, d.ativo, d.menuSubgrupoId, d.menuGrupoId],
         );
         if (!rowCount) {
           await client.query('ROLLBACK');
@@ -450,8 +478,8 @@ export async function rotasMenuAdmin(app: FastifyInstance) {
           }
         }
         const { rows } = await client.query(
-          `INSERT INTO paineis (menu_subgrupo_id, nome, descricao, ativo, ordem, analise_id, dono_id, visibilidade)
-           VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(ordem), -1) + 1 FROM paineis WHERE menu_subgrupo_id = $1), $5, $6, $7)
+          `INSERT INTO paineis (menu_subgrupo_id, nome, descricao, ativo, ordem, analise_id, dono_id, visibilidade, menu_grupo_id)
+           VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(ordem), -1) + 1 FROM paineis WHERE menu_subgrupo_id IS NOT DISTINCT FROM $1::int AND menu_grupo_id IS NOT DISTINCT FROM $8::int), $5, $6, $7, $8)
            RETURNING id`,
           [
             d.menuSubgrupoId,
@@ -461,6 +489,7 @@ export async function rotasMenuAdmin(app: FastifyInstance) {
             d.analiseId ?? null,
             request.user.sub,
             d.analiseId ? (d.visibilidade === 'privado' ? 'privado' : 'subgrupo') : 'grupos',
+            d.menuGrupoId,
           ],
         );
         painelId = rows[0].id as number;
@@ -500,6 +529,8 @@ export async function rotasMenuAdmin(app: FastifyInstance) {
   app.delete('/paineis/:id', async (request, reply) => {
     const id = lerId(request.params, reply);
     if (!id) return;
+    // Os visuais do painel ficam na biblioteca de objetos como "sem uso"
+    await arquivarVisuais({ query }, id, null, request.user.sub);
     const { rows } = await query('DELETE FROM paineis WHERE id = $1 RETURNING nome', [id]);
     if (!rows[0]) return reply.code(404).send({ erro: 'Painel não encontrado.' });
     await auditar(request, 'painel_excluido', { id, nome: rows[0].nome });

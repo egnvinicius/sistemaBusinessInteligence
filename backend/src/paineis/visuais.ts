@@ -34,21 +34,30 @@ export const MAX_NIVEL_DRILL = 4;
  * A ligação é pelas colunas de mesmo nome e tipo; `ligacoes` (só Desenvolvedor) troca
  * a ligação automática por pares de colunas escolhidos.
  */
-export const drillSchema = z.object({
-  id: z.string().regex(/^[A-Za-z0-9_-]{1,24}$/, 'Drill inválida.'),
-  /** Filtra pelo item clicado (desligado: abre sem o filtro do item) */
-  filtrarItem: z.boolean().default(true),
-  /** Mantém os filtros do painel/análise e os das drills anteriores */
-  manterFiltros: z.boolean().default(true),
-  ligacoes: z.array(z.object({ de: coluna, para: coluna })).max(20).default([]),
-  visual: z.object({
-    tipo: z.enum(['kpi', 'barra', 'linha', 'pizza', 'tabela'], { message: 'A drill precisa ser um indicador, gráfico ou tabela.' }),
-    titulo: z.string().trim().min(1, 'Dê um título à drill.').max(120),
-    consultaId: z.number().int().positive().nullable().default(null),
-    cuboId: z.number().int().positive().nullable().default(null),
-    config: z.record(z.string(), z.unknown()).default({}),
-  }),
-});
+export const drillSchema = z
+  .object({
+    id: z.string().regex(/^[A-Za-z0-9_-]{1,24}$/, 'Drill inválida.'),
+    /** Filtra pelo item clicado (desligado: abre sem o filtro do item) */
+    filtrarItem: z.boolean().default(true),
+    /** Mantém os filtros do painel/análise e os das drills anteriores */
+    manterFiltros: z.boolean().default(true),
+    ligacoes: z.array(z.object({ de: coluna, para: coluna })).max(20).default([]),
+    /** Painéis: a drill aponta para um objeto da biblioteca (alterar o objeto muda todas as drills que o usam) */
+    objetoId: z.number().int().positive().optional(),
+    /** Nome da drill nas abas da janela (padrão: o título do objeto) */
+    titulo: z.string().trim().max(120).optional(),
+    /** Análises (e drills antigas dos painéis): cópia do visual dentro da drill */
+    visual: z
+      .object({
+        tipo: z.enum(['kpi', 'barra', 'linha', 'pizza', 'tabela'], { message: 'A drill precisa ser um indicador, gráfico ou tabela.' }),
+        titulo: z.string().trim().min(1, 'Dê um título à drill.').max(120),
+        consultaId: z.number().int().positive().nullable().default(null),
+        cuboId: z.number().int().positive().nullable().default(null),
+        config: z.record(z.string(), z.unknown()).default({}),
+      })
+      .optional(),
+  })
+  .refine((d) => !!d.objetoId !== !!d.visual, 'escolha o objeto da drill');
 export type Drill = z.infer<typeof drillSchema>;
 
 /** Confere e completa as drills de um visual (e as drills delas), com os valores padrão de cada tipo. */
@@ -59,8 +68,13 @@ export function normalizarDrills(brutos: unknown[], nivel = 1): { drills: Drill[
   for (const b of brutos) {
     const r = drillSchema.safeParse(b);
     if (!r.success) return { erro: `drill: ${r.error.issues[0].message}` };
-    const nome = r.data.visual.titulo;
+    const nome = r.data.titulo || r.data.visual?.titulo || 'sem título';
     if (drills.some((d) => d.id === r.data.id)) return { erro: `a drill "${nome}" está repetida` };
+    if (!r.data.visual) {
+      // Objeto da biblioteca: conferido ao salvar o objeto
+      drills.push(r.data);
+      continue;
+    }
     const cfg = configPorTipo[r.data.visual.tipo].safeParse(r.data.visual.config);
     if (!cfg.success) {
       const campo = String(cfg.error.issues[0].path[0] ?? '');

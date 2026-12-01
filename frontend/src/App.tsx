@@ -8,6 +8,7 @@ import { RequerAdmin, RequerDesenvolvedor, RequerLogin } from './layout/Guardas'
 import { AparenciaPage } from './pages/AparenciaPage';
 import { GruposPage } from './pages/admin/GruposPage';
 import { MenuPage } from './pages/admin/MenuPage';
+import { AprovacoesPage } from './pages/admin/AprovacoesPage';
 import { UsuariosPage } from './pages/admin/UsuariosPage';
 import { PainelPage } from './pages/PainelPage';
 import { CompletarCadastroPage } from './pages/CompletarCadastroPage';
@@ -19,6 +20,7 @@ import { ConsultaPage } from './pages/construcao/ConsultaPage';
 import { ConsultasPage } from './pages/construcao/ConsultasPage';
 import { FiltrosPage } from './pages/construcao/FiltrosPage';
 import { CubosPage } from './pages/construcao/CubosPage';
+import { ObjetosPage } from './pages/construcao/ObjetosPage';
 import { AnalisesPage } from './pages/analises/AnalisesPage';
 import { AnalisePage } from './pages/analises/AnalisePage';
 import { AnaliseVerPage } from './pages/analises/AnaliseVerPage';
@@ -151,6 +153,14 @@ export default function App() {
                   }
                 />
                 <Route
+                  path="construcao/objetos"
+                  element={
+                    <RequerAdmin>
+                      <ObjetosPage />
+                    </RequerAdmin>
+                  }
+                />
+                <Route
                   path="construcao/filtros"
                   element={
                     <RequerDesenvolvedor>
@@ -179,6 +189,14 @@ export default function App() {
                   element={
                     <RequerAdmin>
                       <GruposPage />
+                    </RequerAdmin>
+                  }
+                />
+                <Route
+                  path="admin/aprovacoes"
+                  element={
+                    <RequerAdmin>
+                      <AprovacoesPage />
                     </RequerAdmin>
                   }
                 />

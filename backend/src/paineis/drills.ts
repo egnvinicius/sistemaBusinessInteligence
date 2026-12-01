@@ -47,21 +47,37 @@ const pareceChave = (n: string) => /^(cd|id|cod|codigo|nr|num|numero|seq)(_|$)|_
 const DATA = /^\d{4}-\d{2}-\d{2}/;
 const vazio = (v: unknown) => v === null || v === undefined || (typeof v === 'string' && (v.trim() === '' || v === '(vazio)'));
 
+/** O visual que a drill abre (objeto da biblioteca ou cópia guardada na drill) */
+export interface DestinoDrill {
+  tipo: string;
+  titulo: string;
+  /** consulta (painéis) ou cubo (análises) */
+  fonte: number;
+  config: any;
+}
+
+/** Nome da drill (abas e caminho da janela) */
+export const tituloDaDrill = (d: Drill, destino?: { titulo: string } | null) => d.titulo?.trim() || destino?.titulo || d.visual?.titulo || 'Drill';
+
 /** Segue o caminho de ids a partir das drills do visual do painel. */
-export function acharDrill(configTopo: any, fonteTopo: number, caminho: string[], fonteDe: (d: Drill) => number | null) {
+export async function acharDrill(configTopo: any, fonteTopo: number, caminho: string[], resolver: (d: Drill) => Promise<DestinoDrill | null>) {
   let config = configTopo;
-  let fonte: number | null = fonteTopo;
+  let fonte = fonteTopo;
   let origem: { config: any; fonte: number } | null = null;
   let drill: Drill | null = null;
+  let destino: DestinoDrill | null = null;
   for (const id of caminho) {
     const d = ((config?.drills ?? []) as Drill[]).find((x) => x.id === id);
-    if (!d || fonte === null) return null;
+    if (!d) return null;
+    const alvo = await resolver(d);
+    if (!alvo) return null;
     origem = { config, fonte };
     drill = d;
-    config = d.visual.config;
-    fonte = fonteDe(d);
+    destino = alvo;
+    config = alvo.config;
+    fonte = alvo.fonte;
   }
-  return drill && origem && fonte !== null ? { drill, origem, fonteDestino: fonte } : null;
+  return drill && origem && destino ? { drill, origem, destino } : null;
 }
 
 /** Pares de colunas que ligam a origem ao destino da drill. */
@@ -132,7 +148,7 @@ export function condicoesDaDrill(drill: Drill, pedido: PedidoDrill, origem: Colu
 
 /** Confere as ligações manuais: só o Desenvolvedor cria; os outros perfis mantêm as que já estavam salvas. */
 export function ligacoesNovas(configs: any[], salvas: any[]): boolean {
-  const chave = (d: Drill) => JSON.stringify([d.visual.tipo, d.visual.consultaId, d.visual.cuboId, d.ligacoes]);
+  const chave = (d: Drill) => JSON.stringify([d.objetoId ?? null, d.visual?.tipo, d.visual?.consultaId, d.visual?.cuboId, d.ligacoes]);
   const antes = new Set(salvas.flatMap((c) => todasAsDrills(c).filter((d) => d.ligacoes?.length).map(chave)));
   return configs.some((c) => todasAsDrills(c).some((d) => d.ligacoes?.length && !antes.has(chave(d))));
 }

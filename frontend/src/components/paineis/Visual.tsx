@@ -287,7 +287,7 @@ function VisualDados({ tipo, titulo, config: configOriginal, dados, erro, carreg
   const vazio = dados && estaVazio(tipo, dados);
   // Drills: o clique num item abre a janela da drill filtrada por ele
   const comDrill = !!onItem && (config.drills?.length ?? 0) > 0 && !!dados && !vazio;
-  const nomesDrills = comDrill ? (config.drills as { visual: { titulo: string } }[]).map((d) => d.visual.titulo).join(', ') : '';
+  const nomesDrills = comDrill ? (config.drills as { titulo?: string; visual?: { titulo: string } }[]).map((d) => d.titulo || d.visual?.titulo || 'Drill').join(', ') : '';
   const clicarIndice = (i: number) => {
     if (!onItem || !dados) return;
     if (tipo === 'pizza') {

@@ -9,7 +9,7 @@ import { ehExpressao } from '../paineis/expressoes.js';
 import { ErroIa, erroParaCliente, montarComIa, textoDoLog } from '../paineis/ia.js';
 import { conferirColunas, todasAsDrills, visualSchema, type Drill } from '../paineis/visuais.js';
 import { expressoesDoConfig } from '../paineis/expressoes.js';
-import { acharDrill, condicoesDaDrill, ligacoesNovas, pedidoDrillSchema, type PedidoDrill } from '../paineis/drills.js';
+import { acharDrill, condicoesDaDrill, ligacoesNovas, pedidoDrillSchema, tituloDaDrill, type PedidoDrill } from '../paineis/drills.js';
 import { respostaDrill } from './paineis.js';
 import { colunasDaAcao } from '../paineis/cuboTabela.js';
 import { carregarCubos, colunasDoCubo, cubosVisiveis, type CuboLinha } from '../paineis/cubos.js';
@@ -27,6 +27,7 @@ import {
   type VisualDaAnalise,
 } from '../paineis/modeloAnalise.js';
 import { SQL_VISIVEIS, usuarioAtivo } from './menu.js';
+import { notificarAprovadores } from '../lib/notificacoes.js';
 
 /* =========================================================
    Análises pessoais com IA, a partir de um ou mais cubos
@@ -135,6 +136,7 @@ function validarVisuais(brutos: unknown[], cubos: Map<number, CuboLinha>, princi
 /** Drills de um visual da análise: cubo da própria análise, colunas e ligações existentes. */
 function problemaNasDrills(titulo: string, config: any, cuboOrigem: number, cubos: Map<number, CuboLinha>, nivel = 1): string | null {
   for (const d of (config?.drills ?? []) as Drill[]) {
+    if (!d.visual) return `"${titulo}": nas análises, a drill usa um visual de análise.`;
     const c = d.visual.cuboId ? cubos.get(d.visual.cuboId) : undefined;
     if (!c) return `"${titulo}": o cubo da drill "${d.visual.titulo}" não está na análise. Inclua o cubo antes.`;
     const problema = conferirColunas({ ...d.visual, consultaId: c.consulta_id ?? 0, layout: { x: 0, y: 0, w: 1, h: 1 } } as any, c.colunas);
@@ -143,7 +145,7 @@ function problemaNasDrills(titulo: string, config: any, cuboOrigem: number, cubo
       if (!cubos.get(cuboOrigem)?.colunas.some((x) => x.nome === l.de)) return `"${titulo}": a ligação da drill "${d.visual.titulo}" usa a coluna "${l.de}", que não existe na origem.`;
       if (!c.colunas.some((x) => x.nome === l.para)) return `"${titulo}": a ligação da drill "${d.visual.titulo}" usa a coluna "${l.para}", que não existe na drill.`;
     }
-    const interno = problemaNasDrills(d.visual.titulo, d.visual.config, c.id, cubos, nivel + 1);
+    const interno = problemaNasDrills(d.visual!.titulo, d.visual!.config, c.id, cubos, nivel + 1);
     if (interno) return interno;
   }
   return null;
@@ -170,17 +172,19 @@ export async function drillDaAnalise(a: { cubos: number[]; filtrosTopo: unknown;
   const v = validarVisuais([bruto], cubos, a.cubos[0]);
   if (v.erro) return { status: 400, erro: v.erro };
   const topo = v.visuais![0];
-  const achada = acharDrill(topo.config, topo.cuboId, pedido.caminho, (d) => d.visual.cuboId);
+  const achada = await acharDrill(topo.config, topo.cuboId, pedido.caminho, async (d) =>
+    d.visual?.cuboId ? { tipo: d.visual.tipo, titulo: tituloDaDrill(d), fonte: d.visual.cuboId, config: d.visual.config } : null,
+  );
   if (!achada) return { status: 404, erro: 'Drill não encontrada. Recarregue a página: a análise pode ter mudado.' };
-  const { drill, origem, fonteDestino } = achada;
-  const destino = cubos.get(fonteDestino)!;
+  const { drill, origem, destino: alvo } = achada;
+  const destino = cubos.get(alvo.fonte)!;
   const { conds, semLigacao } = condicoesDaDrill(drill, pedido, cubos.get(origem.fonte)?.colunas ?? [], destino.colunas, typeof origem.config?.categoria === 'string' ? origem.config.categoria : null);
   const semFiltros = pedido.semFiltros || !drill.manterFiltros;
   const filtrosTopo = semFiltros ? [] : z.array(filtroTopoSchema).catch([]).parse(a.filtrosTopo);
   const ligacoes = ligacoesSchema.catch({ manuais: [], desligadas: [] }).parse(a.ligacoes);
-  const visual = { ...drill.visual, consultaId: destino.consulta_id ?? 0, cuboId: destino.id, layout: { x: 0, y: 0, w: 1, h: 1 }, extras: conds } as VisualDaAnalise;
+  const visual = { tipo: alvo.tipo, titulo: alvo.titulo, config: alvo.config, consultaId: destino.consulta_id ?? 0, cuboId: destino.id, layout: { x: 0, y: 0, w: 1, h: 1 }, extras: conds } as VisualDaAnalise;
   const [r] = await calcularAnalise(cubos, [visual], filtrosTopo, ligacoes, semFiltros ? {} : pedido.filtros);
-  return { resposta: respostaDrill(drill, r, conds, semFiltros, semLigacao) };
+  return { resposta: respostaDrill({ id: drill.id, ...alvo }, r, conds, semFiltros, semLigacao) };
 }
 
 /** Cubos de uma análise que o usuário pode usar, com o modelo conferido. */
@@ -446,7 +450,8 @@ export async function rotasAnalises(app: FastifyInstance) {
     const { faltando } = await carregarCubos(a.cubos, request.user.sub);
     if (faltando) return reply.code(403).send({ erro: 'Você não tem mais acesso a um dos cubos desta análise.' });
     const { rows: p } = await query(
-      `SELECT p.id, p.nome, p.descricao, p.menu_subgrupo_id AS "menuSubgrupoId", p.ativo, p.visibilidade,
+      `SELECT p.id, p.nome, p.descricao, p.menu_subgrupo_id AS "menuSubgrupoId", p.menu_grupo_id AS "menuGrupoId", p.ativo, p.visibilidade,
+              p.aprovacao, p.aprovacao_motivo AS "aprovacaoMotivo",
               COALESCE(array_agg(pp.grupo_usuario_id) FILTER (WHERE pp.grupo_usuario_id IS NOT NULL), '{}') AS grupos
          FROM paineis p LEFT JOIN painel_permissao pp ON pp.painel_id = p.id
         WHERE p.analise_id = $1 GROUP BY p.id`,
@@ -492,6 +497,19 @@ export async function rotasAnalises(app: FastifyInstance) {
     } catch (e) {
       return reply.code(403).send({ erro: (e as Error).message });
     }
+  });
+
+  /** Salva os valores dos filtros (tela Visualizar): viram o ponto de partida da análise e do painel publicado. Só o dono. */
+  app.put('/:id/filtros', async (request, reply) => {
+    const id = lerId(request.params, reply);
+    if (!id) return;
+    const d = validar(z.object({ filtros: valoresSchema }), request.body, reply);
+    if (!d) return;
+    if (JSON.stringify(d.filtros).length > 20_000) return reply.code(400).send({ erro: 'Filtros grandes demais para salvar.' });
+    const { rowCount } = await query('UPDATE analises SET filtros = $3, atualizado_em = NOW() WHERE id = $1 AND usuario_id = $2', [id, request.user.sub, JSON.stringify(d.filtros)]);
+    if (!rowCount) return reply.code(404).send({ erro: 'Análise não encontrada (só quem criou a análise pode salvar os filtros).' });
+    await registrarAuditoria({ usuarioId: request.user.sub, acao: 'analise_filtros_salvos', entidade: 'analises', detalhes: { id }, ip: request.ip });
+    return { ok: true };
   });
 
   /** Drill de uma análise salva (tela Visualizar) */
@@ -552,7 +570,10 @@ export async function rotasAnalises(app: FastifyInstance) {
 
   /* ---------- Publicar como painel (qualquer perfil, na análise própria) ---------- */
 
-  /** Grupos e subgrupos do menu onde o usuário pode publicar (inclusive vazios). */
+  /**
+   * Onde o usuário pode publicar: a raiz de cada grupo do menu e os subgrupos (inclusive vazios).
+   * Usuário comum: só os locais a que tem acesso; Gestor e Desenvolvedor: todos.
+   */
   app.get('/locais-menu', async (request, reply) => {
     const u = await usuarioAtivo(request.user.sub);
     if (!u) return reply.code(401).send({ erro: 'Usuário inativo.' });
@@ -564,27 +585,38 @@ export async function rotasAnalises(app: FastifyInstance) {
          SELECT s.id, s.menu_grupo_id, s.subgrupo_pai_id, a.caminho || ' › ' || s.nome, s.ordem, a.chave || s.ordem
            FROM menu_subgrupos s JOIN arv a ON s.subgrupo_pai_id = a.id
        )
-       SELECT a.id, g.nome AS grupo, a.caminho,
-              (SELECT COUNT(*) FROM paineis p WHERE p.menu_subgrupo_id = a.id)::int AS paineis
-         FROM arv a JOIN menu_grupos g ON g.id = a.menu_grupo_id
-        WHERE $2::boolean OR usuario_acessa_subgrupo($1, a.id)
-        ORDER BY g.ordem, LOWER(g.nome), a.chave, LOWER(a.caminho)`,
+       SELECT * FROM (
+         SELECT NULL::int AS id, g.id AS "grupoId", g.nome AS grupo, NULL::text AS caminho, g.ordem AS go, ARRAY[-1] AS chave,
+                (SELECT COUNT(*) FROM paineis p WHERE p.menu_grupo_id = g.id)::int AS paineis
+           FROM menu_grupos g
+          WHERE $2::boolean OR usuario_acessa_grupo($1, g.id)
+         UNION ALL
+         SELECT a.id, g.id, g.nome, a.caminho, g.ordem, a.chave,
+                (SELECT COUNT(*) FROM paineis p WHERE p.menu_subgrupo_id = a.id)::int
+           FROM arv a JOIN menu_grupos g ON g.id = a.menu_grupo_id
+          WHERE $2::boolean OR usuario_acessa_subgrupo($1, a.id)
+       ) x
+       ORDER BY go, LOWER(grupo), chave, LOWER(caminho) NULLS FIRST`,
       [request.user.sub, u.veTudo],
     );
-    return rows;
+    return rows.map(({ go: _go, chave: _c, ...r }) => r);
   });
 
   app.put('/:id/publicacao', async (request, reply) => {
     const id = lerId(request.params, reply);
     if (!id) return;
     const d = validar(
-      z.object({
-        nome: z.string().trim().min(1, 'Dê um nome ao painel.').max(120),
-        descricao: z.string().trim().max(255).nullable().default(null).transform((v) => v || null),
-        menuSubgrupoId: z.number().int().positive(),
-        visibilidade: z.enum(['subgrupo', 'privado']),
-        ativo: z.boolean().default(true),
-      }),
+      z
+        .object({
+          nome: z.string().trim().min(1, 'Dê um nome ao painel.').max(120),
+          descricao: z.string().trim().max(255).nullable().default(null).transform((v) => v || null),
+          /** Subgrupo do menu; nulo = raiz do grupo (menuGrupoId) */
+          menuSubgrupoId: z.number().int().positive().nullable().default(null),
+          menuGrupoId: z.number().int().positive().nullable().default(null),
+          visibilidade: z.enum(['subgrupo', 'privado']),
+          ativo: z.boolean().default(true),
+        })
+        .refine((x) => !!x.menuSubgrupoId !== !!x.menuGrupoId, 'Escolha onde o painel fica no menu.'),
       request.body,
       reply,
     );
@@ -593,40 +625,69 @@ export async function rotasAnalises(app: FastifyInstance) {
     if (!a) return reply.code(404).send({ erro: 'Análise não encontrada. Só o dono publica a análise.' });
     const u = await usuarioAtivo(request.user.sub);
     if (!u) return reply.code(401).send({ erro: 'Usuário inativo.' });
-    const { rows: acesso } = await query('SELECT usuario_acessa_subgrupo($1, $2) AS ok, EXISTS (SELECT 1 FROM menu_subgrupos WHERE id = $2) AS existe', [
-      request.user.sub,
-      d.menuSubgrupoId,
-    ]);
+    const { rows: acesso } = d.menuSubgrupoId
+      ? await query('SELECT usuario_acessa_subgrupo($1, $2) AS ok, EXISTS (SELECT 1 FROM menu_subgrupos WHERE id = $2) AS existe', [request.user.sub, d.menuSubgrupoId])
+      : await query('SELECT usuario_acessa_grupo($1, $2) AS ok, EXISTS (SELECT 1 FROM menu_grupos WHERE id = $2) AS existe', [request.user.sub, d.menuGrupoId]);
     if (!acesso[0].existe) return reply.code(400).send({ erro: 'Local do menu não encontrado.' });
     if (!u.veTudo && !acesso[0].ok) return reply.code(403).send({ erro: 'Você não tem acesso a esse local do menu. Escolha outro.' });
     try {
-      const { rows: atual } = await query('SELECT id FROM paineis WHERE analise_id = $1', [id]);
-      let painelId = atual[0]?.id as number | undefined;
+      const { rows: atual } = await query(
+        'SELECT id, menu_subgrupo_id AS sub, menu_grupo_id AS grupo, visibilidade, aprovacao FROM paineis WHERE analise_id = $1',
+        [id],
+      );
+      const antes = atual[0];
+      // Acesso por grupos escolhido na aprovação: continua valendo enquanto o painel segue público
+      const visibilidade = antes?.visibilidade === 'grupos' && d.visibilidade === 'subgrupo' ? 'grupos' : d.visibilidade;
+      // Usuário comum publicando para outras pessoas: fica pendente até um Gestor ou Desenvolvedor aprovar.
+      // Continua aprovado se só mudar nome, descrição ou ativo.
+      const mudouAlcance =
+        !antes || antes.aprovacao !== 'aprovado' || antes.sub !== d.menuSubgrupoId || antes.grupo !== d.menuGrupoId || antes.visibilidade !== visibilidade;
+      const aprovacao = u.veTudo || d.visibilidade === 'privado' ? 'aprovado' : mudouAlcance ? 'pendente' : antes.aprovacao;
+      let painelId = antes?.id as number | undefined;
       if (painelId) {
         await query(
           `UPDATE paineis SET nome = $2, descricao = $3, visibilidade = $4, ativo = $5, atualizado_em = NOW(),
-                  ordem = CASE WHEN menu_subgrupo_id <> $6 THEN (SELECT COALESCE(MAX(ordem), -1) + 1 FROM paineis WHERE menu_subgrupo_id = $6) ELSE ordem END,
-                  menu_subgrupo_id = $6
+                  ordem = CASE WHEN menu_subgrupo_id IS DISTINCT FROM $6::int OR menu_grupo_id IS DISTINCT FROM $7::int
+                               THEN (SELECT COALESCE(MAX(ordem), -1) + 1 FROM paineis WHERE menu_subgrupo_id IS NOT DISTINCT FROM $6::int AND menu_grupo_id IS NOT DISTINCT FROM $7::int) ELSE ordem END,
+                  menu_subgrupo_id = $6, menu_grupo_id = $7,
+                  aprovacao = $8::varchar,
+                  aprovacao_motivo = CASE WHEN $8::varchar = 'pendente' THEN NULL ELSE aprovacao_motivo END,
+                  publicado_em = CASE WHEN $8::varchar = 'pendente' THEN NOW() ELSE publicado_em END
             WHERE id = $1`,
-          [painelId, d.nome, d.descricao, d.visibilidade, d.ativo, d.menuSubgrupoId],
+          [painelId, d.nome, d.descricao, visibilidade, d.ativo, d.menuSubgrupoId, d.menuGrupoId, aprovacao],
         );
       } else {
         const { rows } = await query(
-          `INSERT INTO paineis (menu_subgrupo_id, nome, descricao, ativo, ordem, analise_id, dono_id, visibilidade)
-           VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(ordem), -1) + 1 FROM paineis WHERE menu_subgrupo_id = $1), $5, $6, $7)
+          `INSERT INTO paineis (menu_subgrupo_id, menu_grupo_id, nome, descricao, ativo, ordem, analise_id, dono_id, visibilidade, aprovacao, publicado_em)
+           VALUES ($1, $2, $3, $4, $5,
+                   (SELECT COALESCE(MAX(ordem), -1) + 1 FROM paineis WHERE menu_subgrupo_id IS NOT DISTINCT FROM $1::int AND menu_grupo_id IS NOT DISTINCT FROM $2::int),
+                   $6, $7, $8, $9, NOW())
            RETURNING id`,
-          [d.menuSubgrupoId, d.nome, d.descricao, d.ativo, id, request.user.sub, d.visibilidade],
+          [d.menuSubgrupoId, d.menuGrupoId, d.nome, d.descricao, d.ativo, id, request.user.sub, d.visibilidade, aprovacao],
         );
         painelId = rows[0].id;
       }
+      if (aprovacao === 'pendente' && antes?.aprovacao !== 'pendente') {
+        const { rows: quem } = await query('SELECT nome FROM usuarios WHERE id = $1', [request.user.sub]);
+        await notificarAprovadores(
+          {
+            tipo: 'aprovacao',
+            titulo: `Painel para aprovar: ${d.nome}`,
+            mensagem: `${quem[0]?.nome ?? 'Um usuário'} publicou a análise "${a.nome}" como painel. Até a aprovação, só quem publicou vê o painel.`,
+            link: '/admin/aprovacoes',
+            criadoPor: request.user.sub,
+          },
+          request.user.sub,
+        );
+      }
       await registrarAuditoria({
         usuarioId: request.user.sub,
-        acao: atual[0] ? 'analise_publicacao_alterada' : 'analise_publicada',
+        acao: antes ? 'analise_publicacao_alterada' : 'analise_publicada',
         entidade: 'paineis',
-        detalhes: { id: painelId, analiseId: id, visibilidade: d.visibilidade },
+        detalhes: { id: painelId, analiseId: id, visibilidade: d.visibilidade, aprovacao },
         ip: request.ip,
       });
-      return { id: painelId, ...d };
+      return { id: painelId, ...d, aprovacao };
     } catch (e) {
       if (ehDuplicado(e)) return reply.code(409).send({ erro: 'Já existe um painel com esse nome neste local do menu.' });
       throw e;

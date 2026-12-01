@@ -217,8 +217,263 @@ Este pacote entrega as **Fases 0 a 5** do plano do projeto:
 
 **Cores do gráfico:** nos visuais de barras, linhas e pizza, o campo **Cores do gráfico** aceita códigos HEX separados por "|", como `#24248a|#248a38|#838a24`.
 
-**Drills:** um indicador, gráfico ou tabela pode abrir outros visuais filtrados pelo item clicado (barra, ponto, fatia ou linha da tabela; no indicador, o número). No montador do painel ou na análise, clique com o botão direito no visual › **Drills…** (ou no ícone de camadas da barra do visual) › **Adicionar drill (visual existente)**: a mesma busca do "Incluir existente" lista os visuais já montados, e o escolhido entra como uma cópia dentro da drill. Para quem lê, a drill abre numa janela sobre o painel (também em tela cheia), com o caminho no topo e o que está filtrado. Se o visual da drill também tiver drills, o clique dentro da janela abre o próximo nível (até 4).
+**Drills:** um indicador, gráfico ou tabela pode abrir outros visuais filtrados pelo item clicado (barra, ponto, fatia ou linha da tabela; no indicador, o número). No montador do painel ou na análise, clique com o botão direito no visual › **Drills…** (ou no ícone de camadas da barra do visual) › **Adicionar drill (visual existente)**: a busca lista os objetos da biblioteca e os visuais dos painéis, com filtro por **consulta** (ou cubo, nas análises), tipo e texto. Para quem lê, a drill abre numa janela sobre o painel (também em tela cheia), com o caminho no topo e o que está filtrado. Se o visual da drill também tiver drills, o clique dentro da janela abre o próximo nível (até 4).
+- **Painéis:** a drill aponta para um **objeto da biblioteca** (não é cópia): alterar o objeto (lápis na lista de drills ou em Objetos) muda todas as drills que o usam. Escolher um visual de painel cria uma cópia dele na biblioteca, e a drill passa a usar essa cópia; o visual do painel continua independente. Drills criadas antes desta versão (cópias) viram objetos da biblioteca ao salvar o painel.
+- **Análises:** a drill continua sendo uma cópia do visual escolhido (as análises são pessoais e usam cubos). O cubo do visual escolhido entra na análise, se ainda não estiver. Visuais trazidos de um painel para a análise chegam sem as drills.
 - **Ligação:** pelas colunas de mesmo nome e tipo entre a consulta (ou cubo) do visual de origem e a da drill. No gráfico vale a coluna da categoria; na tabela, as colunas da linha de texto e data e as numéricas com cara de chave (`cd_`, `id_`, `nr_`…) — valores como `vl_faturado` não filtram sozinhos. Datas filtram o dia inteiro. A fatia "Outros" da pizza não abre drill.
 - **Opções de cada drill:** *Filtrar pelo item clicado* (desligado, abre sem o filtro do item) e *Manter os filtros do painel* (desligado, a drill ignora os filtros do painel/topo da análise e os das drills anteriores; os @parâmetros ficam em branco = todos).
-- **Ligação manual:** só o Desenvolvedor escolhe os pares de colunas (ex.: `cd_cliente → cd_cliente_pagador`); com pares escolhidos, a ligação automática deixa de valer para aquela drill. O Gestor pode manter ou copiar ligações já salvas, mas não criar nem mudar.
-- Nas análises, o cubo do visual escolhido entra na análise (se ainda não estiver). Visuais trazidos de um painel para a análise chegam sem as drills (elas leem consultas, não cubos). A IA não vê nem altera as drills.
+- **Ligação manual:** só o Desenvolvedor escolhe os pares de colunas (ex.: `cd_cliente → cd_cliente_pagador`); com pares escolhidos, a ligação automática deixa de valer para aquela drill. O Gestor pode manter ou copiar ligações já salvas, mas não criar nem mudar. A IA não vê nem altera as drills.
+
+**Objetos (biblioteca):** em **Construção de painéis › Objetos** (Gestor: **Administração › Objetos dos painéis**) ficam todos os visuais da ferramenta, com a situação de cada um: **Em painel** (abre no montador), **Usado em drill** (mostra onde) e **Sem uso**. Os objetos da biblioteca podem ser criados (**Novo objeto**), configurados, ganhar drills, ser duplicados e excluídos — um objeto usado em drill só pode ser excluído depois de sair das drills. Um visual removido do painel (ou de um painel excluído) não some: vai para a biblioteca como **Sem uso**, a não ser que já exista um objeto igual. Os objetos da biblioteca também aparecem no **Incluir existente** do montador (entram no painel como cópia).
+
+**Salvar filtros na análise:** no **Visualizar** de uma análise sua, ao mudar os filtros aparece **Salvar filtros**: os valores viram os filtros iniciais da análise (e do painel publicado a partir dela), sem precisar abrir o Editar. **Restaurar filtros** volta para os valores salvos.
+
+**Nomes das colunas nos seletores:** no Configurar visual (colunas da tabela, categoria, medidas, destaques) e nos Filtros do visual, as colunas aparecem pelo **nome exibido** (o que foi digitado em "Nome exibido", ou a descrição/nome legível da coluna). O nome no banco aparece ao passar o mouse.
+
+**Reverter:** ao remover um visual no montador do painel ou na análise, o aviso no canto da tela traz **Reverter** por 10 segundos (o visual volta para o mesmo lugar). Em Objetos, a exclusão de um objeto da biblioteca também pode ser revertida pelo aviso.
+
+**Publicar na raiz do menu:** o painel publicado a partir de uma análise pode ficar direto no grupo do menu, sem subgrupo ("Operações (raiz do menu)"). O usuário comum vê só os grupos e subgrupos a que tem acesso; Gestor e Desenvolvedor veem todos. Em **Administração › Menu e painéis** também dá para criar ou mover painéis para a raiz de um grupo (botão **Painel** no cabeçalho do grupo).
+
+**Aprovação de painéis publicados:** quando um **Usuário** publica uma análise como painel público, o painel fica **aguardando aprovação**: aparece no menu só para quem publicou (com a marca "aguardando aprovação"), e Gestores e Desenvolvedores recebem uma notificação. Em **Administração › Aprovações**, o Gestor ou Desenvolvedor abre o painel para conferir e:
+- **Aprova**, escolhendo quem passa a ver: todos com acesso ao local do menu, ou só os grupos de acesso escolhidos;
+- ou **reprova**, com o motivo — o painel continua só para quem publicou, que recebe o motivo numa notificação.
+Mudar só nome, descrição ou ativo mantém a aprovação; mudar o local do menu ou tornar público de novo pede nova aprovação. Painéis privados e os publicados por Gestores e Desenvolvedores não passam por aprovação. A aba **Decididos** mostra as decisões dos últimos 60 dias.
+
+**Notificações:** o sino ao lado do botão de tema mostra as notificações da pessoa, com o contador das não lidas no canto do sino (atualiza a cada minuto). Clicar numa notificação abre a tela relacionada; há **Marcar todas como lidas** e o **x** para apagar. Chegam: pedidos de aprovação (Gestores e Desenvolvedores), aprovação ou reprovação (quem publicou) e **avisos**. Gestores e Desenvolvedores enviam avisos pelo próprio sino (**Enviar aviso**): para todos, para um perfil ou para um grupo de acesso, com um link opcional para uma tela da ferramenta.
+
+**Avisos em Markdown:** a mensagem do aviso aceita até 20.000 caracteres em Markdown — títulos (`##`), **negrito**, *itálico*, listas (`-` e `1.`), links `[texto](/caminho)` ou `https://…`, citações (`>`), tabelas, código e linhas (`---`) —, com botões de formatação e a aba **Pré-visualizar**. No sino aparece um resumo de duas linhas; ao clicar, o aviso abre numa janela de leitura (com o botão **Abrir**, se tiver link). Por segurança, HTML digitado aparece como texto e só valem links da própria ferramenta, `https://` e `mailto:`.
+- As cores são usadas na ordem: uma por barra (gráfico de barras com uma série), uma por série (várias séries ou gráfico de linhas) ou uma por fatia (pizza).
+- Quando as cores acabam, elas se repetem do começo: com três cores, a quarta barra volta à primeira.
+- A cor própria escolhida para uma série continua valendo sobre a lista. Em branco, vale a paleta do tema. Códigos inválidos são recusados com aviso.
+
+**Formato por coluna:** no editor de visual, cada coluna tem o seu **Formato**: as colunas da tabela, as séries dos gráficos, a categoria (ou o eixo do gráfico de linhas) e o valor do indicador e da pizza.
+- A lista começa por "Padrão" (o formato dos números do visual). Depois vêm as opções prontas em ordem alfabética: Ano, CNPJ, CPF, Data, Data curta, Data e hora, Decimal, Hora, Inteiro, Maiúsculas, Mês/ano, Mês por extenso, Minúsculas, Moeda, Número compacto, Percentual, Primeira letra maiúscula etc.
+- Por último, **Personalizado…** aceita um padrão no estilo do FORMAT do SQL Server, só para aquela coluna. Pode ser `FORMAT([anomes_referente], 'MM/yyyy')` ou só `MM/yyyy`, e o exemplo aparece enquanto se digita.
+  - Datas: `dd`, `MM`, `MMM`, `MMMM`, `yy`, `yyyy`, `HH`, `mm`, `ss`.
+  - Números: `#,##0.00`, `0000`, `N2`, `C0`, `P1` e seções `positivo;negativo`.
+  - Valores AAAAMM e AAAAMMDD (como `anomes_referente`) são lidos como data.
+- A formatação é feita só na tela: não muda os dados, os filtros nem a ordenação.
+
+**Colunas calculadas:** no editor de visual (painéis e análises) há a seção **Colunas calculadas**, para criar valores com fórmulas sem mudar a consulta, a ação SQL ou criar tabela virtual. Uma coluna criada em qualquer visual vale para todos os visuais do mesmo painel (ou análise) que usam a mesma consulta (ou cubo), inclusive nos filtros e destaques do visual, até 20 por consulta. Uma coluna usada em outro visual ou na fórmula de outra coluna não pode ser excluída até sair de lá. Ao abrir um painel antigo, se duas colunas tiverem o mesmo nome técnico e fórmulas diferentes, uma delas ganha outro nome, e os visuais continuam calculando como antes.
+- Escrita como no Excel em português: colunas entre colchetes `[quantidade]`, textos entre aspas `"Pneus"`, `;` entre os argumentos e vírgula decimal. Contas `+ - * /`, comparações `= <> > < >= <=` e `E`, `OU`, `NAO`. Maiúsculas e acentos não importam nas comparações de texto. Clicar numa coluna ou função insere na fórmula, e a fórmula é conferida enquanto se digita.
+- **Valor por grupo** (usa `SOMA`, `MEDIA`, `MINIMO`, `MAXIMO`, `CONTAR`, `CONTAR_DISTINTOS`, cada uma com condição opcional): calculado para cada barra, fatia, ponto ou indicador, depois dos filtros. Entra só como Valor. Exemplo, percentual do processo X no total do mês (com a categoria Mês e o formato Percentual): `SOMA([quantidade]; [processo] = "X") / SOMA([quantidade]) * 100`.
+- **Por linha** (sem agregação, com `SE`, `ARRED`, `ABS`, `ANO`, `MES`, `DIA`, `SENULO`): vira uma coluna nova em cada linha e pode ser categoria, coluna da tabela, filtro do visual, destaque ou valor somado. Exemplo: `SE([valor] > 1000; "Alto"; "Baixo")`.
+- Nos cubos de ação a fórmula vira SQL no próprio banco (os textos digitados vão como parâmetros, nunca como SQL); nos painéis de consulta o cálculo é feito na API. Divisão por zero dá vazio. Como no SOMASE do Excel, `SOMA` com condição que nenhuma linha atende dá 0.
+
+**Página inicial e Configurações:** o Início mostra um resumo dos painéis e análises que a pessoa mais abriu nos últimos 60 dias (até 4), calculados com os filtros iniciais de cada um. Em **Configurações** (menu do usuário, no alto) cada pessoa escolhe:
+- **Números e variação:** o número de cada indicador e gráfico (total, último ponto da linha, maior categoria) com a variação desde o acesso anterior (o último dia em que viu o resumo);
+- **Só o que mudou:** apenas os visuais cujo número mudou;
+- **Resumo escrito pela IA:** um texto curto por painel. A IA recebe só os títulos, os totais e até 10 categorias de cada gráfico, nunca as linhas das tabelas. O texto é gerado uma vez por dia (o botão de atualizar gera de novo e conta no limite diário);
+- **Desligado.**
+
+**Auditoria:** registra logins, mudanças de cadastro (usuários, grupos, menu, conexões, ações, tarefas, agenda e parâmetros), execuções manuais e acessos a painéis.
+
+---
+
+## Rodar com Docker (servidor)
+
+### Instalação nova
+
+```bash
+cp .env.example .env
+# edite o .env: POSTGRES_PASSWORD, JWT_SECRET, CHAVE_CRIPTOGRAFIA, ADMIN_SENHA e ADMIN_EMAIL
+docker compose up -d --build
+```
+
+Acesse `http://SERVIDOR:8080` e entre com `ADMIN_LOGIN` e `ADMIN_SENHA` do `.env`. O primeiro usuário é Desenvolvedor.
+
+### Atualizando a partir de uma versão anterior da Fase 5
+
+Extraia o pacote dentro da pasta `bi-platform` e rode `docker compose up -d --build api web`. As migrações `009_analises_varios_cubos.sql`, `010_expiracao_sessao.sql`, `011_acesso_menu_resumo.sql` e `012_imagens.sql` rodam sozinhas ao subir a API: as análises existentes continuam com o cubo delas e ganham os campos de vários cubos, filtros do topo e ligações; os usuários existentes ficam com sessão de 7 dias sem uso, como antes. A variável `REFRESH_TOKEN_DIAS` deixou de ser usada.
+
+### Atualizando a partir da Fase 4
+
+Extraia o pacote por cima da pasta, mantendo o `.env`, e rode `docker compose up -d --build`. A API aplica as migrações `005` a `007`.
+- **Login com Google:** crie um ID do cliente OAuth do tipo "Aplicativo da Web" no Google Cloud Console (APIs e serviços › Credenciais). Em "Origens JavaScript autorizadas", inclua o endereço da ferramenta. Informe `GOOGLE_CLIENT_ID` no `.env` (e, se quiser, `GOOGLE_DOMINIO=ghlogistica.com.br`). O Google exige HTTPS, exceto em `http://localhost`.
+- **IA:** crie uma chave em console.anthropic.com e informe `ANTHROPIC_API_KEY`. O servidor da API precisa acessar `https://api.anthropic.com` (porta 443).
+- Depois de mudar o `.env`, rode `docker compose up -d` para a API ler os novos valores.
+
+### Atualizando a partir da Fase 3
+
+Extraia o pacote por cima da pasta, mantendo o `.env`, e rode `docker compose up -d --build`. Ao subir, a API:
+- aplica a migração `004`;
+- cria o usuário restrito `bi_dados_app`, que passa a ser o dono do `bi_dados` e das tabelas dele. A senha desse usuário é derivada da `CHAVE_CRIPTOGRAFIA`.
+
+Nada no `.env` muda. **Não use** `docker compose down -v`: o `-v` apaga os volumes com os dados.
+
+### Atualizando a partir da Fase 2
+
+1. Guarde o `.env` atual e extraia este pacote por cima da pasta, ou numa pasta nova com o mesmo nome.
+2. **Acrescente ao `.env`** a linha `CHAVE_CRIPTOGRAFIA=` com uma chave longa e aleatória, gerada com o mesmo comando do `JWT_SECRET`. Sem ela, a API não sobe e avisa qual variável falta.
+3. Rode `docker compose up -d --build`.
+
+Ao subir, a API faz três coisas sozinha:
+- aplica a migração `003`;
+- cria o banco `bi_dados`;
+- converte os perfis: o primeiro administrador vira **Desenvolvedor** e os demais administradores viram **Gestor**.
+
+Quem não tiver e-mail cadastrado informa o e-mail no próximo login.
+
+| Serviço | O que é | Volume |
+| --- | --- | --- |
+| `web` | Nginx servindo o front e repassando `/api` e `/uploads` para a API | — |
+| `api` | API Node.js e agendador das tarefas. Aplica as migrações ao iniciar | `uploads` |
+| `db` | PostgreSQL 16, com os bancos `bi` e `bi_dados` | `db-data` |
+
+**Backup:** guarde os volumes, ou faça o dump dos dois bancos, e o arquivo `.env`. A `CHAVE_CRIPTOGRAFIA` é necessária para ler as senhas das conexões.
+
+```bash
+docker compose exec db pg_dump -U bi bi > backup-bi.sql
+docker compose exec db pg_dump -U bi bi_dados > backup-bi-dados.sql
+```
+
+Quando publicar atrás de HTTPS, mude `COOKIE_SECURE=true` no `.env`.
+
+---
+
+## Primeira tarefa, passo a passo
+
+1. **Atualização de dados › Conexões › Nova conexão.** Exemplo: `ESCALA`, host `172.16.10.3`, porta `1433`, banco `ESCALASOFT`, usuário `bi_leitura`. Clique em **Testar conexão**.
+2. **Ações › Nova ação.**
+   - Cole o SELECT da ação da ferramenta atual. Os `$[PARAM]` viram `@PARAM` ao salvar.
+   - Informe a tabela de destino, por exemplo `ghlogistico.etl_v_faturamento_cliente`.
+   - Escreva o comando de limpeza, já em PostgreSQL, por exemplo `DELETE FROM ghlogistico.etl_v_faturamento_cliente WHERE anomes_referente BETWEEN @ANOMES_INI AND @ANOMES_FIM`.
+   - Clique em **Validar colunas** para conferir.
+3. **Tarefas › Grupos.** Crie os grupos (GERAL, ADM, ARMAZÉM, FROTA…).
+4. **Tarefas › Nova tarefa.** Na tarefa:
+   - **Ações:** adicione as ações na ordem e escolha a regra de erro de cada uma.
+   - **Agenda:** crie as linhas de agenda.
+   - **Parâmetros:** crie os parâmetros, por exemplo `@ANOMES_INI` como expressão `FORMAT(DATEADD(month, -3, GETDATE()), 'yyyyMM')`, e use **Calcular agora** para conferir.
+5. Clique em **Executar agora** e acompanhe o log na aba **Execuções**.
+
+Expressões da ferramenta antiga (Oracle) que precisam ser ajustadas para o SQL Server:
+
+| Ferramenta atual (Oracle) | Nova (SQL Server) |
+| --- | --- |
+| `EXEC=TO_CHAR(SYSDATE,'YYYYMM')` | `FORMAT(GETDATE(), 'yyyyMM')` |
+| `EXEC=TO_CHAR(ADD_MONTHS(SYSDATE, -3), 'YYYYMM')` | `FORMAT(DATEADD(month, -3, GETDATE()), 'yyyyMM')` |
+| `EXEC=TRUNC(SYSDATE)` | `CAST(GETDATE() AS date)` |
+
+---
+
+## Primeiro painel, passo a passo
+
+1. **Construção de painéis › Filtros e listas.** Crie os filtros. Exemplos:
+   - `Ano` (tipo Ano, parâmetro `ANO`, valor inicial "Ano atual");
+   - `Emissão` (Data, parâmetro `EMISSAO`);
+   - `Filial` (Select na tabela `cadastros.filiais`, código `cd_filial`, descrição `nm_filial`, código numérico).
+2. **Consultas de painel › Nova consulta.** Escreva o SELECT no `bi_dados`. Filtro em branco chega como `NULL`, que deve significar "todos":
+
+   ```sql
+   SELECT to_char(dt_emissao, 'YYYY-MM') AS mes, filial, SUM(vl_faturado) AS faturado
+     FROM vendas.faturamento
+    WHERE (@ANO IS NULL OR EXTRACT(YEAR FROM dt_emissao) = @ANO)
+      AND (@EMISSAO_INI IS NULL OR dt_emissao >= @EMISSAO_INI)
+      AND (@EMISSAO_FIM IS NULL OR dt_emissao <= @EMISSAO_FIM)
+      AND (@FILIAIS IS NULL OR cd_filial = ANY(@FILIAIS))   -- seleção múltipla
+    GROUP BY 1, 2
+   ```
+
+   Clique em **Testar** e depois salve.
+3. **Administração › Menu e painéis.** Crie o painel e clique em **Montar**. Escolha os filtros do painel, adicione os visuais e salve.
+
+Dica: deixe a consulta agrupar no nível mais detalhado que os gráficos precisam, como mês, filial e segmento. Cada visual soma, conta ou tira a média por cima disso, então uma consulta serve vários gráficos.
+
+---
+
+## Primeiro cubo, passo a passo
+
+1. Confira se a tarefa da ação já rodou pelo menos uma vez, para a tabela existir no `bi_dados`. Nomes de coluna claros (`vl_frete`, `qtd_notas`, `filial`) ajudam a IA.
+2. Em **Construção de painéis › Cubos**, crie o cubo:
+   - escolha a ação. As colunas da tabela aparecem na hora;
+   - descreva o cubo e as colunas principais, por exemplo "vl_liq: valor líquido em R$, sem impostos";
+   - marque os grupos que podem usá-lo.
+3. Peça a um usuário do grupo para abrir **Minhas análises › Nova análise** e testar alguns pedidos.
+
+![Análise com IA](docs/telas/analise.png)
+
+---
+
+## Desenvolvimento local
+
+Pré-requisitos: Node.js 22 e um PostgreSQL acessível. O usuário precisa poder criar o banco `bi_dados`, ou você aponta `BI_DADOS_URL` para um banco já existente.
+
+```bash
+cd backend && cp .env.example .env && npm install && npm run dev   # API: http://localhost:3333
+cd frontend && npm install && npm run dev                          # Front: http://localhost:5173
+```
+
+---
+
+## Estrutura
+
+```
+backend/
+  migrations/              001 estrutura · 002 índices · 003 perfis, subgrupos e tarefas · 004 console e painéis
+  src/
+    db/                    Conexões com o banco da ferramenta e com o bi_dados, migrações
+    lib/                   Autenticação e perfis, criptografia, parâmetros @nome no SQL
+    origens/               Acesso às origens de dados (SQL Server; XLS e APIs depois)
+    etl/                   Agenda, parâmetros, motor de execução e agendador (fila)
+    paineis/               Filtros, execução das consultas (somente leitura, cache) e cálculo dos visuais
+    routes/                auth, aparencia, usuarios, grupos, menu, conexoes, acoes, tarefas, console, catalogoPaineis, paineis, analises
+    paineis/ia.ts          Pedido ao Claude (só colunas) e validação dos visuais devolvidos
+    lib/google.ts          Validação do token do login com Google
+frontend/
+  src/
+    pages/                 Login, troca de senha, e-mail, início, painel, Aparência
+    pages/admin/           Usuários, Grupos de acesso, Menu e painéis
+    pages/admin/           … e o Montador de painel
+    pages/dados/           Tarefas (abas Execuções, Ações, Agenda, Parâmetros), Ações, Conexões, Console SQL
+    pages/construcao/      Consultas de painel, Filtros e listas, Cubos
+    pages/analises/        Minhas análises e a tela da análise (IA + grade)
+    components/paineis/    Visual (indicador, Chart.js, tabela), grade e barra de filtros
+docs/telas/                Capturas das telas
+```
+
+## API
+
+| Método | Rota | Acesso |
+| --- | --- | --- |
+| POST | `/api/auth/login`, `/refresh`, `/logout` | público / cookie |
+| GET | `/api/auth/me` | logado |
+| POST | `/api/auth/trocar-senha`, `/completar-cadastro` | logado |
+| GET | `/api/menu`, `/api/menu/paineis/:id` | logado (só o que pode ver) |
+| * | `/api/usuarios`, `/api/grupos`, `/api/admin/menu/*`, `/api/aparencia` | Gestor e Desenvolvedor |
+| GET | `/api/tarefas`, `/api/tarefas/:id`, `/:id/execucoes`, `/execucoes/:id`, `/fila` | Gestor e Desenvolvedor |
+| POST / PATCH | `/api/tarefas/:id/executar`, `/:id/parar`, `/:id/ativa` | Gestor e Desenvolvedor |
+| * | `/api/tarefas` (criar, editar, ações, agendas, parâmetros, grupos) | Desenvolvedor |
+| * | `/api/conexoes`, `/api/acoes` (incluindo `/validar` e `/:id/criar-tabela`) | Desenvolvedor |
+| GET / POST | `/api/paineis/:id/definicao`, `/:id/dados` | logado (só painéis que pode ver) |
+| GET / PUT / POST | `/api/paineis/:id/montagem`, `/montagem/previa`, `/montagem/filtros` | Gestor e Desenvolvedor |
+| GET | `/api/paineis/montagem/objetos` (busca de visuais para incluir) | Gestor e Desenvolvedor |
+| POST | `/api/paineis/:id/drill` (abre uma drill do painel) | logado (só painéis que pode ver) |
+| POST | `/api/paineis/montagem/drill` (testar a drill no montador) | Gestor e Desenvolvedor |
+| * | `/api/objetos` (biblioteca de objetos: listar com situação, criar, alterar, excluir) | Gestor e Desenvolvedor |
+| GET / POST | `/api/aprovacoes`, `/api/aprovacoes/:id/aprovar`, `/api/aprovacoes/:id/reprovar` | Gestor e Desenvolvedor |
+| GET / POST / DELETE | `/api/notificacoes` (as suas: listar, contagem, marcar lida, apagar) | logado |
+| POST | `/api/notificacoes/avisos` (enviar aviso) | Gestor e Desenvolvedor |
+| PUT | `/api/analises/:id/filtros` (salvar filtros no Visualizar) | dono da análise |
+| POST | `/api/paineis/formula` (confere uma fórmula de coluna calculada; recebe só nomes e tipos das colunas) | logado |
+| GET | `/api/catalogo/consultas`, `/filtros`, `/listas` | Gestor e Desenvolvedor (sem o SQL) |
+| * | `/api/catalogo/*` (criar, editar, testar, excluir) | Desenvolvedor |
+| * | `/api/console/*` (estado, executar, transação, log) | Desenvolvedor |
+| GET / POST | `/api/auth/google/config`, `/api/auth/google` | público (o e-mail precisa estar cadastrado) |
+| * | `/api/analises/*` (cubos, dados, drill, ia, análises pessoais) | logado (cubos dos seus grupos; só as próprias análises) |
+| GET | `/api/catalogo/cubos`, `/cubos/uso-ia` | Gestor e Desenvolvedor |
+| * | `/api/catalogo/cubos` (criar, editar, excluir) | Desenvolvedor |
+| GET | `/api/health` | público |
+
+---
+
+## Observações
+
+- **Licença do CoreUI PRO:** o pacote instala pelo npm público, mas o uso exige licença comercial ativa.
+- **Login do SQL Server:** use um login somente leitura (`bi_leitura`). A ferramenta só lê da origem.
+- **Nomes de tabelas e colunas no `bi_dados`** ficam em minúsculas, porque é o padrão do PostgreSQL. Nos SQLs dos painéis, `ETL_V_X.CD_NUMERO` e `etl_v_x.cd_numero` funcionam igual.
+- **Mensagens de erro do PostgreSQL** aparecem em inglês no Console, por exemplo `relation "x" does not exist`.
+- **IA:** o custo depende do uso. Cada pedido gasta poucos milhares de tokens, porque nenhum dado é enviado. Acompanhe pela tela Cubos e ajuste `IA_LIMITE_DIARIO` se precisar.
+- **Próximas etapas,** depois da validação da Fase 5:
+  - importação de XLS e APIs;
+  - exportação para PDF e imagem;
+  - "Esqueci minha senha" por SMTP.

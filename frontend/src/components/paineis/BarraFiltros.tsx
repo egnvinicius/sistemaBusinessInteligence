@@ -47,10 +47,13 @@ interface Props {
   valores: ValoresFiltros;
   onChange: (v: ValoresFiltros) => void;
   atualizando?: boolean;
+  /** Salvar os valores atuais como ponto de partida (análises: tela Visualizar) */
+  onSalvar?: () => void;
+  salvando?: boolean;
 }
 
 /** Barra de filtros do painel. Em branco = todos. */
-export function BarraFiltros({ filtros, valores, onChange, atualizando }: Props) {
+export function BarraFiltros({ filtros, valores, onChange, atualizando, onSalvar, salvando }: Props) {
   const iniciais = useMemo(() => valoresIniciais(filtros), [filtros]);
   const alterado = JSON.stringify(iniciais) !== JSON.stringify(valores);
   if (!filtros.length) return null;
@@ -135,6 +138,11 @@ export function BarraFiltros({ filtros, valores, onChange, atualizando }: Props)
       })}
       <div className="filtro filtro-acoes">
         {atualizando && <span className="filtro-atualizando" role="status">Atualizando…</span>}
+        {alterado && onSalvar && (
+          <CButton size="sm" color="primary" variant="outline" onClick={onSalvar} disabled={salvando} title="Estes valores passam a ser os filtros iniciais da análise">
+            {salvando ? 'Salvando…' : 'Salvar filtros'}
+          </CButton>
+        )}
         {alterado && (
           <CButton size="sm" color="secondary" variant="ghost" onClick={() => onChange(iniciais)}>
             Restaurar filtros

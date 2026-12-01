@@ -173,7 +173,7 @@ export async function rotasCatalogoPaineis(app: FastifyInstance) {
     }
     // Ao alterar, os visuais que já usam a consulta precisam continuar achando suas colunas
     if (id) {
-      const { rows: vis } = await query('SELECT titulo, tipo, config FROM painel_visuais WHERE consulta_id = $1', [id]);
+      const { rows: vis } = await query('SELECT titulo, tipo, config FROM painel_visuais WHERE consulta_id = $1 UNION ALL SELECT titulo, tipo, config FROM objetos WHERE consulta_id = $1', [id]);
       const nomes = new Set(colunas.map((c) => c.nome));
       for (const v of vis) {
         const cfg = v.config ?? {};
@@ -227,6 +227,10 @@ export async function rotasCatalogoPaineis(app: FastifyInstance) {
     );
     if (uso.length) {
       return reply.code(409).send({ erro: `Esta consulta é usada nos painéis: ${uso.map((u) => u.nome).join(', ')}. Tire os visuais que a usam antes de excluir.` });
+    }
+    const { rows: objs } = await query('SELECT COUNT(*)::int AS n FROM objetos WHERE consulta_id = $1', [id]);
+    if (objs[0].n) {
+      return reply.code(409).send({ erro: `Esta consulta é usada em ${objs[0].n} objeto(s) da biblioteca (Construção de painéis › Objetos). Exclua ou troque esses objetos antes.` });
     }
     const { rows: cubos } = await query('SELECT nome FROM cubos WHERE consulta_id = $1 ORDER BY nome', [id]);
     if (cubos.length) return reply.code(409).send({ erro: `Esta consulta é usada nos cubos: ${cubos.map((c) => c.nome).join(', ')}.` });

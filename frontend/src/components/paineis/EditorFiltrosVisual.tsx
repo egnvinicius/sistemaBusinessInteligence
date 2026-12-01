@@ -92,7 +92,7 @@ export function EditorFiltrosVisual({ visual, colunas: colunasOrigem, filtrosIds
                   <CFormSelect size="sm" aria-label={`Coluna do filtro ${i + 1}`} value={f.coluna} onChange={(e) => set(i, { coluna: e.target.value })}>
                     {colunas.map((c) => (
                       <option key={c.nome} value={c.nome}>
-                        {calc.rotulos[c.nome] ?? c.nome}
+                        {(visual.config.rotulos?.[c.nome] as string | undefined)?.trim() || (!c.nome.startsWith('calc_') && c.descricao?.trim()) || calc.nomeDe(c.nome)}
                       </option>
                     ))}
                   </CFormSelect>

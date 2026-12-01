@@ -112,13 +112,22 @@ export interface MenuSubgrupo {
   nome: string;
   subgrupos: MenuSubgrupo[];
   /** privado = análise publicada só para a própria pessoa */
-  paineis: { id: number; nome: string; privado?: boolean }[];
+  paineis: PainelMenu[];
+}
+/** pendente/reprovado: publicado pela própria pessoa, esperando (ou sem) aprovação */
+export interface PainelMenu {
+  id: number;
+  nome: string;
+  privado?: boolean;
+  pendente?: 'pendente' | 'reprovado';
 }
 export interface MenuGrupo {
   id: number;
   nome: string;
   icone: string | null;
   subgrupos: MenuSubgrupo[];
+  /** Painéis na raiz do grupo (sem subgrupo) */
+  paineis?: PainelMenu[];
 }
 
 /** Árvore completa para administração. */
@@ -129,6 +138,8 @@ export interface ArvoreGrupo {
   /** Grupos de acesso liberados no grupo do menu (valem para todos os subgrupos dele) */
   grupos?: number[];
   subgrupos: ArvoreSubgrupo[];
+  /** Painéis na raiz do grupo */
+  paineis?: ArvorePainel[];
 }
 export interface ArvoreSubgrupo {
   id: number;
@@ -152,6 +163,7 @@ export interface ArvorePainel {
   analiseId?: number | null;
   /** grupos = por grupos de acesso; subgrupo = público no subgrupo; privado = só o dono */
   visibilidade?: 'grupos' | 'subgrupo' | 'privado';
+  aprovacao?: 'pendente' | 'aprovado' | 'reprovado';
   donoNome?: string | null;
 }
 
@@ -161,6 +173,7 @@ export interface PainelDetalhe {
   descricao: string | null;
   grupo: GrupoResumo;
   caminho: GrupoResumo[];
+  aprovacao?: 'pendente' | 'aprovado' | 'reprovado';
 }
 
 /* ---------- Fase 3: conexões, ações e tarefas ---------- */

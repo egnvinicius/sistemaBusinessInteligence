@@ -73,13 +73,16 @@ interface Props {
   colunas: { nome: string; descricao?: string | null }[];
   colunasExibidas: string[];
   onChange: (r: RegraDestaque[]) => void;
+  /** Nome exibido (alias) de cada coluna */
+  nomeDe?: (nome: string) => string;
 }
 
 /**
  * Regras de destaque da Tabela. Cada regra: quando <coluna> <condição> <valor>,
  * pinta o marcador, a linha inteira ou uma célula. Vale a de menor prioridade.
  */
-export function EditorDestaques({ regras, colunas, colunasExibidas, onChange }: Props) {
+export function EditorDestaques({ regras, colunas, colunasExibidas, onChange, nomeDe }: Props) {
+  const nome = (c: { nome: string; descricao?: string | null }) => (nomeDe ? nomeDe(c.nome) : c.nome.startsWith('calc_') && c.descricao ? c.descricao : c.nome);
   const set = (i: number, p: Partial<RegraDestaque>) => onChange(regras.map((r, k) => (k === i ? { ...r, ...p } : r)));
   const mover = (i: number, d: number) => {
     const a = [...regras];
@@ -104,7 +107,7 @@ export function EditorDestaques({ regras, colunas, colunasExibidas, onChange }: 
               <CFormSelect size="sm" aria-label="Coluna da condição" value={r.coluna} onChange={(e) => set(i, { coluna: e.target.value })}>
                 {colunas.map((c) => (
                   <option key={c.nome} value={c.nome}>
-                    {c.nome.startsWith('calc_') && c.descricao ? c.descricao : c.nome}
+                    {nome(c)}
                   </option>
                 ))}
               </CFormSelect>
@@ -149,7 +152,7 @@ export function EditorDestaques({ regras, colunas, colunasExibidas, onChange }: 
                 <CFormSelect size="sm" aria-label="Coluna pintada" value={r.colunaAlvo ?? ''} onChange={(e) => set(i, { colunaAlvo: e.target.value })}>
                   {colunasExibidas.map((c) => (
                     <option key={c} value={c}>
-                      {c}
+                      {nomeDe ? nomeDe(c) : c}
                     </option>
                   ))}
                 </CFormSelect>
